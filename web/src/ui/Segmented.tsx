@@ -18,6 +18,7 @@ export function Segmented<T extends string>({
   options,
   ariaLabel,
   size = "sm",
+  fullWidth = false,
   className,
 }: {
   value: T;
@@ -25,6 +26,7 @@ export function Segmented<T extends string>({
   options: ReadonlyArray<SegmentedOption<T>>;
   ariaLabel: string;
   size?: "xs" | "sm";
+  fullWidth?: boolean;
   className?: string;
 }) {
   return (
@@ -33,6 +35,7 @@ export function Segmented<T extends string>({
       aria-label={ariaLabel}
       className={cn(
         "inline-flex shrink-0 items-center rounded-md border border-border bg-subtle p-0.5",
+        fullWidth && "flex w-full",
         className,
       )}
     >
@@ -47,7 +50,8 @@ export function Segmented<T extends string>({
             title={opt.title}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-[4px] font-medium whitespace-nowrap transition-colors",
+              "inline-flex items-center justify-center gap-1.5 rounded-[4px] font-medium whitespace-nowrap transition-colors",
+              fullWidth && "flex-1",
               size === "xs" ? "h-5 px-1.5 text-[11px]" : "h-6 px-2 text-xs",
               active
                 ? "bg-surface text-ink shadow-[0_0_0_1px_var(--border)]"

@@ -23,6 +23,7 @@ export type MonthDay = ApiSchemas["MonthDay"];
 export type NthWeekday = ApiSchemas["NthWeekday"];
 export type Ownership = ApiSchemas["Ownership"];
 export type PreferredDays = ApiSchemas["PreferredDays"];
+export type PreviewOccurrence = ApiSchemas["PreviewOccurrence"];
 export type RuleExecutionRecord = ApiSchemas["RuleExecutionRecord"];
 export type RuleMode = ApiSchemas["RuleMode"];
 export type RuleRevision = ApiSchemas["RuleRevision"];

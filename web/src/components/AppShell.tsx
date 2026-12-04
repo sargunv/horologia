@@ -568,7 +568,7 @@ export function AppShell() {
     : null;
 
   return (
-    <div className="flex min-h-dvh">
+    <div className="flex min-h-dvh w-full max-w-full overflow-x-clip">
       <Sidebar
         pathname={pathname}
         householdName={householdName}
@@ -576,7 +576,7 @@ export function AppShell() {
         user={user}
       />
       <div className="flex min-w-0 flex-1">
-        <main className="min-w-0 flex-1 pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0">
+        <main className="min-w-0 max-w-full flex-1 pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0">
           <Outlet />
         </main>
         <InspectorHost />

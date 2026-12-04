@@ -132,7 +132,7 @@ function WeekdayPills({
   ariaLabel: string;
 }) {
   return (
-    <div role="group" aria-label={ariaLabel} className="flex flex-wrap gap-1">
+    <div role="group" aria-label={ariaLabel} className="grid grid-cols-7 gap-1">
       {WEEKDAYS.map((day) => {
         const active = value.includes(day.value);
         return (
@@ -142,7 +142,7 @@ function WeekdayPills({
             aria-pressed={active}
             onClick={() => onChange(toggleDay(value, day.value))}
             className={cn(
-              "h-6 min-w-9 rounded-md border px-1.5 text-[11px] font-medium transition-colors",
+              "h-7 rounded-md border text-[11px] font-medium transition-colors",
               active
                 ? "border-accent bg-accent text-accent-ink"
                 : "border-border text-ink-muted hover:border-border-strong hover:text-ink",
@@ -156,27 +156,129 @@ function WeekdayPills({
   );
 }
 
+type CalendarUnit = "daily" | "weekly" | "monthly" | "yearly";
+
+function calendarUnitOf(pattern: PatternKind): CalendarUnit {
+  if (pattern === "monthly_day" || pattern === "monthly_weekday") {
+    return "monthly";
+  }
+  return pattern;
+}
+
 const MISS_OPTIONS: ReadonlyArray<{
   kind: MissKind;
   title: string;
-  hint: string;
+  caption: string;
 }> = [
   {
     kind: "accumulate",
-    title: "Keep every missed one",
-    hint: "Each missed slot stays owed until cleared (e.g., rent).",
+    title: "Pile up",
+    caption: "Keep each",
   },
   {
     kind: "sticky",
-    title: "Keep one open",
-    hint: "Stays overdue as a single item until done or skipped (e.g., HVAC filter).",
+    title: "Keep one",
+    caption: "Stay at 1",
   },
   {
     kind: "expire",
-    title: "Let it go after",
-    hint: "Rolls to the next date after the grace window (e.g., bin pickup).",
+    title: "Roll over",
+    caption: "Skip past",
   },
 ];
+
+function MissPolicyGlyph({ kind }: { kind: MissKind }) {
+  return (
+    <svg
+      viewBox="0 0 56 18"
+      aria-hidden="true"
+      className="h-4 w-14 overflow-visible"
+    >
+      <line
+        x1="6"
+        y1="9"
+        x2="50"
+        y2="9"
+        stroke="var(--border-strong)"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+      {kind === "accumulate" && (
+        <>
+          <circle cx="13" cy="9" r="5" fill="var(--terracotta-soft)" />
+          <circle cx="13" cy="9" r="3.2" fill="var(--terracotta)" />
+          <circle cx="28" cy="9" r="5" fill="var(--terracotta-soft)" />
+          <circle cx="28" cy="9" r="3.2" fill="var(--terracotta)" />
+          <circle
+            cx="43"
+            cy="9"
+            r="3.2"
+            fill="var(--bg-surface)"
+            stroke="var(--accent)"
+            strokeWidth="1.5"
+          />
+        </>
+      )}
+      {kind === "sticky" && (
+        <>
+          <circle cx="13" cy="9" r="5" fill="var(--terracotta-soft)" />
+          <circle cx="13" cy="9" r="3.2" fill="var(--terracotta)" />
+          <circle
+            cx="28"
+            cy="9"
+            r="3.2"
+            fill="var(--bg-surface)"
+            stroke="var(--border-strong)"
+            strokeWidth="1.25"
+            strokeDasharray="2 1.5"
+          />
+          <circle
+            cx="43"
+            cy="9"
+            r="3.2"
+            fill="var(--bg-surface)"
+            stroke="var(--accent)"
+            strokeWidth="1.5"
+          />
+        </>
+      )}
+      {kind === "expire" && (
+        <>
+          <circle
+            cx="13"
+            cy="9"
+            r="3.5"
+            fill="var(--bg-surface)"
+            stroke="var(--border-strong)"
+            strokeWidth="1.25"
+          />
+          <path
+            d="M11.4 7.4L14.6 10.6M14.6 7.4L11.4 10.6"
+            stroke="var(--ink-faint)"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
+          <circle
+            cx="28"
+            cy="9"
+            r="3.5"
+            fill="var(--bg-surface)"
+            stroke="var(--border-strong)"
+            strokeWidth="1.25"
+          />
+          <path
+            d="M26.4 7.4L29.6 10.6M29.6 7.4L26.4 10.6"
+            stroke="var(--ink-faint)"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
+          <circle cx="43" cy="9" r="5" fill="var(--accent-soft)" />
+          <circle cx="43" cy="9" r="3.2" fill="var(--accent)" />
+        </>
+      )}
+    </svg>
+  );
+}
 
 interface EditorState {
   kind: Kind;
@@ -442,14 +544,27 @@ export function ScheduleEditor({
   const today = todayPlainDate();
   const tomorrow = addDaysPlainDate(today, 1);
   const n = st.everyN;
+  const calendarUnit = calendarUnitOf(st.patternKind);
   const showAnchor =
     st.kind === "calendar" && st.patternKind !== "yearly" && st.everyN > 1;
   const hasMore = st.kind !== "once" || Boolean(st.onceDue);
+  const activeMoreCount =
+    (st.kind !== "once" && st.seasonOn ? 1 : 0) +
+    (st.kind === "after_completion"
+      ? st.leadPct.trim() !== ""
+        ? 1
+        : 0
+      : st.leadDays.trim() !== ""
+        ? 1
+        : 0) +
+    (showAnchor && st.anchorDate ? 1 : 0) +
+    (st.kind !== "once" && st.away !== defaultAwayForKind(st.kind) ? 1 : 0);
 
   return (
     <div className="flex flex-col gap-3">
       <Segmented<Kind>
         ariaLabel="Repeat"
+        fullWidth
         value={st.kind}
         onChange={(kind) =>
           setSt((prev) => ({
@@ -458,7 +573,6 @@ export function ScheduleEditor({
             away: awayTouched.current ? prev.away : defaultAwayForKind(kind),
           }))
         }
-        className="self-start"
         options={[
           { value: "once", label: "No repeat" },
           { value: "after_completion", label: "After it's done" },
@@ -501,9 +615,9 @@ export function ScheduleEditor({
       )}
 
       {st.kind === "after_completion" && (
-        <div className="flex flex-col gap-2.5">
-          <p className="flex flex-wrap items-center gap-1.5 text-sm text-ink">
-            Every
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-1.5 text-sm text-ink">
+            <span>Every</span>
             <InlineNumber
               ariaLabel="Interval"
               min={1}
@@ -514,7 +628,7 @@ export function ScheduleEditor({
             <Select
               size="sm"
               ariaLabel="Unit"
-              className="w-24"
+              className="w-28"
               value={st.afterUnit}
               onValueChange={(v) => {
                 if (
@@ -534,31 +648,30 @@ export function ScheduleEditor({
                 }),
               )}
             />
-            after it's done
-          </p>
+          </div>
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs text-ink-muted">
-              Prefer these days{" "}
-              <span className="text-ink-faint">(optional)</span>
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-ink-muted">
+                Prefer days <span className="text-ink-faint">(optional)</span>
+              </span>
+              {st.prefDays.length > 0 && (
+                <Segmented<SnapMode>
+                  size="xs"
+                  ariaLabel="Snap to"
+                  value={st.prefMode}
+                  onChange={(v) => set("prefMode", v)}
+                  options={[
+                    { value: "next", label: "Next" },
+                    { value: "nearest", label: "Nearest" },
+                  ]}
+                />
+              )}
+            </div>
             <WeekdayPills
               ariaLabel="Preferred weekdays"
               value={st.prefDays}
               onChange={(v) => set("prefDays", v)}
             />
-            {st.prefDays.length > 0 && (
-              <Segmented<SnapMode>
-                size="xs"
-                ariaLabel="Snap to"
-                className="self-start"
-                value={st.prefMode}
-                onChange={(v) => set("prefMode", v)}
-                options={[
-                  { value: "next", label: "Next preferred day" },
-                  { value: "nearest", label: "Nearest preferred day" },
-                ]}
-              />
-            )}
           </div>
         </div>
       )}
@@ -566,62 +679,112 @@ export function ScheduleEditor({
       {st.kind === "calendar" && (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-1.5 text-sm text-ink">
+            <span>Every</span>
+            {calendarUnit !== "yearly" && (
+              <InlineNumber
+                ariaLabel="Every N"
+                min={1}
+                max={
+                  calendarUnit === "daily"
+                    ? 365
+                    : calendarUnit === "weekly"
+                      ? 52
+                      : 24
+                }
+                value={n}
+                onChange={(v) => set("everyN", v)}
+              />
+            )}
             <Select
               size="sm"
-              ariaLabel="Pattern"
-              className="w-36"
-              value={st.patternKind}
+              ariaLabel="Frequency"
+              className="w-28"
+              value={calendarUnit}
               onValueChange={(v) => {
-                if (
-                  v === "daily" ||
-                  v === "weekly" ||
-                  v === "monthly_day" ||
-                  v === "monthly_weekday" ||
-                  v === "yearly"
-                ) {
+                if (v === "daily" || v === "weekly" || v === "yearly") {
                   set("patternKind", v);
+                } else if (v === "monthly") {
+                  set(
+                    "patternKind",
+                    st.patternKind === "monthly_weekday"
+                      ? "monthly_weekday"
+                      : "monthly_day",
+                  );
                 }
               }}
               options={[
-                { value: "daily", label: "Daily" },
-                { value: "weekly", label: "Weekly" },
-                { value: "monthly_day", label: "Monthly (date)" },
-                { value: "monthly_weekday", label: "Monthly (weekday)" },
-                { value: "yearly", label: "Yearly" },
+                { value: "daily", label: n === 1 ? "day" : "days" },
+                { value: "weekly", label: n === 1 ? "week" : "weeks" },
+                { value: "monthly", label: n === 1 ? "month" : "months" },
+                { value: "yearly", label: "year" },
               ]}
             />
-            {st.patternKind !== "yearly" && (
-              <>
-                every
-                <InlineNumber
-                  ariaLabel="Every N"
-                  min={1}
-                  max={
-                    st.patternKind === "daily"
-                      ? 365
-                      : st.patternKind === "weekly"
-                        ? 52
-                        : 24
-                  }
-                  value={n}
-                  onChange={(v) => set("everyN", v)}
-                />
-                {st.patternKind === "daily"
-                  ? n === 1
-                    ? "day"
-                    : "days"
-                  : st.patternKind === "weekly"
-                    ? n === 1
-                      ? "week"
-                      : "weeks"
-                    : n === 1
-                      ? "month"
-                      : "months"}
-              </>
-            )}
-            {st.patternKind === "monthly_day" && (
-              <>
-                on the
+          </div>
+
+          {calendarUnit === "weekly" && (
+            <WeekdayPills
+              ariaLabel="On weekdays"
+              value={st.weekdays}
+              onChange={(v) => set("weekdays", v.length > 0 ? v : st.weekdays)}
+            />
+          )}
+
+          {calendarUnit === "monthly" && (
+            <div className="flex flex-wrap items-center gap-1.5 text-sm text-ink">
+              <Segmented<"monthly_day" | "monthly_weekday">
+                size="xs"
+                ariaLabel="Monthly mode"
+                value={
+                  st.patternKind === "monthly_weekday"
+                    ? "monthly_weekday"
+                    : "monthly_day"
+                }
+                onChange={(v) => set("patternKind", v)}
+                options={[
+                  { value: "monthly_day", label: "Date" },
+                  { value: "monthly_weekday", label: "Weekday" },
+                ]}
+              />
+              <span className="text-ink-muted">on the</span>
+              {st.patternKind === "monthly_weekday" ? (
+                <>
+                  <Select
+                    size="sm"
+                    ariaLabel="Which week"
+                    className="w-24"
+                    value={st.nth}
+                    onValueChange={(v) => {
+                      if (
+                        v === "first" ||
+                        v === "second" ||
+                        v === "third" ||
+                        v === "fourth" ||
+                        v === "last"
+                      ) {
+                        set("nth", v);
+                      }
+                    }}
+                    options={NTH_ORDER.map((k) => ({
+                      value: k,
+                      label: NTH_LABEL[k],
+                    }))}
+                  />
+                  <Select
+                    size="sm"
+                    ariaLabel="Weekday"
+                    className="w-28"
+                    value={st.weekday}
+                    onValueChange={(v) => {
+                      const found = WEEKDAYS.find((w) => w.value === v);
+                      if (found) set("weekday", found.value);
+                    }}
+                    options={WEEKDAYS.map((w) => ({
+                      value: w.value,
+                      label: w.label,
+                    }))}
+                  />
+                </>
+              ) : (
                 <Select
                   size="sm"
                   ariaLabel="Day of month"
@@ -638,59 +801,11 @@ export function ScheduleEditor({
                     { value: "last", label: "last day" },
                   ]}
                 />
-              </>
-            )}
-            {st.patternKind === "monthly_weekday" && (
-              <>
-                on the
-                <Select
-                  size="sm"
-                  ariaLabel="Which week"
-                  className="w-24"
-                  value={st.nth}
-                  onValueChange={(v) => {
-                    if (
-                      v === "first" ||
-                      v === "second" ||
-                      v === "third" ||
-                      v === "fourth" ||
-                      v === "last"
-                    ) {
-                      set("nth", v);
-                    }
-                  }}
-                  options={NTH_ORDER.map((k) => ({
-                    value: k,
-                    label: NTH_LABEL[k],
-                  }))}
-                />
-                <Select
-                  size="sm"
-                  ariaLabel="Weekday"
-                  className="w-28"
-                  value={st.weekday}
-                  onValueChange={(v) => {
-                    const found = WEEKDAYS.find((w) => w.value === v);
-                    if (found) set("weekday", found.value);
-                  }}
-                  options={WEEKDAYS.map((w) => ({
-                    value: w.value,
-                    label: w.label,
-                  }))}
-                />
-              </>
-            )}
-          </div>
-
-          {st.patternKind === "weekly" && (
-            <WeekdayPills
-              ariaLabel="On weekdays"
-              value={st.weekdays}
-              onChange={(v) => set("weekdays", v.length > 0 ? v : st.weekdays)}
-            />
+              )}
+            </div>
           )}
 
-          {st.patternKind === "yearly" && (
+          {calendarUnit === "yearly" && (
             <div className="flex flex-wrap items-center gap-1.5">
               {st.yearlyDates.map((md, idx) => (
                 <span
@@ -740,52 +855,55 @@ export function ScheduleEditor({
             </div>
           )}
 
-          <fieldset className="flex flex-col gap-0.5">
-            <legend className="mb-1 text-xs text-ink-muted">
-              If it's missed
-            </legend>
-            {MISS_OPTIONS.map((opt) => {
-              const checked = st.missKind === opt.kind;
-              return (
-                <label
-                  key={opt.kind}
-                  className={cn(
-                    "flex cursor-pointer gap-2.5 rounded-md px-2 py-1.5 transition-colors",
-                    checked ? "bg-subtle" : "hover:bg-subtle/60",
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name={`miss-${task.id}`}
-                    checked={checked}
-                    onChange={() => set("missKind", opt.kind)}
-                    className="mt-0.5 accent-[var(--accent)]"
-                  />
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs text-ink-muted">If missed</span>
+            <div
+              role="radiogroup"
+              aria-label="If missed"
+              className="grid grid-cols-3 gap-1.5"
+            >
+              {MISS_OPTIONS.map((opt) => {
+                const checked = st.missKind === opt.kind;
+                return (
+                  <button
+                    key={opt.kind}
+                    type="button"
+                    role="radio"
+                    aria-checked={checked}
+                    onClick={() => set("missKind", opt.kind)}
+                    className={cn(
+                      "flex flex-col items-center gap-1 rounded-lg border px-2 py-2 text-center transition-colors",
+                      checked
+                        ? "border-accent bg-accent-soft/55 text-ink"
+                        : "border-border bg-surface text-ink-muted hover:border-border-strong hover:text-ink",
+                    )}
+                  >
+                    <MissPolicyGlyph kind={opt.kind} />
+                    <span className="text-xs font-medium text-ink">
                       {opt.title}
-                      {opt.kind === "expire" && (
-                        <>
-                          <InlineNumber
-                            ariaLabel="Grace hours"
-                            min={0}
-                            max={168}
-                            value={st.graceHours}
-                            onChange={(v) => set("graceHours", v)}
-                            className="h-6 w-12"
-                          />
-                          h
-                        </>
-                      )}
                     </span>
-                    <span className="block text-xs text-ink-faint">
-                      {opt.hint}
+                    <span className="text-[11px] leading-tight text-ink-faint">
+                      {opt.caption}
                     </span>
-                  </span>
-                </label>
-              );
-            })}
-          </fieldset>
+                  </button>
+                );
+              })}
+            </div>
+            {st.missKind === "expire" && (
+              <div className="flex items-center gap-1.5 pt-0.5 text-xs text-ink-muted">
+                <span>Grace window</span>
+                <InlineNumber
+                  ariaLabel="Grace hours"
+                  min={0}
+                  max={168}
+                  value={st.graceHours}
+                  onChange={(v) => set("graceHours", v)}
+                  className="h-6 w-12 text-xs"
+                />
+                <span>{st.graceHours === 1 ? "hour" : "hours"}</span>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -803,7 +921,12 @@ export function ScheduleEditor({
                 moreOpen && "rotate-90",
               )}
             />
-            More options
+            <span>More options</span>
+            {!moreOpen && activeMoreCount > 0 && (
+              <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] text-ink-faint">
+                {activeMoreCount}
+              </span>
+            )}
           </button>
           {moreOpen && (
             <div className="mt-2 flex flex-col gap-2.5 border-l border-border pl-3 text-[13px] text-ink">

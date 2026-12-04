@@ -81,6 +81,9 @@ const highlight = HighlightStyle.define([
 const theme = EditorView.theme({
   "&": {
     height: "100%",
+    width: "100%",
+    maxWidth: "100%",
+    overflow: "hidden",
     fontSize: "13px",
     backgroundColor: "var(--bg-surface)",
     color: "var(--ink)",
@@ -473,5 +476,13 @@ export function StarlarkEditor({
     }
   }, [formatSync]);
 
-  return <div ref={host} className={cn("min-h-0 min-w-0", className)} />;
+  return (
+    <div
+      ref={host}
+      className={cn(
+        "min-h-0 w-full max-w-full min-w-0 overflow-hidden",
+        className,
+      )}
+    />
+  );
 }

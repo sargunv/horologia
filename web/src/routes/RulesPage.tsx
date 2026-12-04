@@ -132,8 +132,8 @@ const MODE_DOT: Record<RuleMode, string> = {
 };
 
 const MODE_LABEL: Record<RuleMode, string> = {
-  enabled: "Enabled",
-  shadow: "Shadow",
+  enabled: "On",
+  shadow: "Dry run",
   disabled: "Off",
 };
 
@@ -493,7 +493,7 @@ export function RulesPage() {
   );
 
   return (
-    <div className="flex h-[calc(100dvh-3.5rem-env(safe-area-inset-bottom))] min-h-0 md:h-dvh">
+    <div className="flex h-[calc(100dvh-3.5rem-env(safe-area-inset-bottom))] min-h-0 w-full max-w-full overflow-hidden md:h-dvh">
       {/* Rule rail */}
       <aside className="hidden w-[220px] shrink-0 flex-col border-r border-border md:flex">
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border pr-2 pl-4">
@@ -555,25 +555,27 @@ export function RulesPage() {
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
             <Code2 className="h-6 w-6 text-ink-faint" />
             <div>
-              <p className="text-sm font-medium text-ink">No rule selected</p>
+              <p className="text-sm font-medium text-ink">
+                Automate linked chores
+              </p>
               <p className="mt-1 max-w-sm text-[13px] text-ink-muted">
-                Rules are small Starlark hooks (on_complete, on_skip,
-                on_overdue, on_day_tick) that chain chores together. New rules
-                start in shadow mode.
+                Let one chore trigger another — like putting on fresh sheets
+                after washing laundry, or scheduling a deep clean every few
+                times. New rules start in dry run so you can test them safely.
               </p>
             </div>
             {newRuleMenu}
           </div>
         ) : (
           <>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {/* Toolbar */}
-              <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border px-3">
-                <div className="flex items-center gap-1 md:hidden">
+              <div className="flex h-12 shrink-0 items-center gap-1.5 overflow-hidden border-b border-border px-3">
+                <div className="flex min-w-0 flex-1 items-center gap-1 md:hidden">
                   <Select
                     size="sm"
                     ariaLabel="Rule"
-                    className="w-32"
+                    className="min-w-0 flex-1 max-w-[180px]"
                     value={selectedId ?? ""}
                     onValueChange={select}
                     options={listItems.map((i) => ({
@@ -609,7 +611,6 @@ export function RulesPage() {
                   aria-label="Rule name"
                   className="hidden h-7 min-w-0 flex-1 rounded-md bg-transparent px-1.5 text-[15px] font-semibold text-ink hover:bg-subtle/70 focus:bg-surface focus:ring-2 focus:ring-accent/15 focus:outline-none md:block"
                 />
-                <span className="flex-1 md:hidden" />
                 <Segmented<RuleMode>
                   ariaLabel="Mode"
                   value={draft.mode}
@@ -621,24 +622,25 @@ export function RulesPage() {
                   options={[
                     {
                       value: "enabled",
-                      label: "Enabled",
-                      title: "Applies actions live",
+                      label: "On",
+                      title: "Runs live and updates tasks",
                     },
                     {
                       value: "shadow",
-                      label: "Shadow",
-                      title: "Logs what it would do",
+                      label: "Dry run",
+                      title: "Logs what it would do without changing tasks",
                     },
-                    { value: "disabled", label: "Off", title: "Doesn't run" },
+                    { value: "disabled", label: "Off", title: "Paused" },
                   ]}
-                  className="hidden sm:inline-flex"
+                  className="hidden md:inline-flex"
                 />
-                <div className="mx-1 hidden h-5 w-px bg-border sm:block" />
+                <div className="mx-1 hidden h-5 w-px bg-border md:block" />
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => void doFormat()}
                   title="Format (Shift+Alt+F)"
+                  className="hidden sm:inline-flex"
                 >
                   <WandSparkles className="h-3.5 w-3.5" />
                   <span className="hidden lg:inline">Format</span>
@@ -649,6 +651,7 @@ export function RulesPage() {
                   onClick={doRevert}
                   disabled={!dirty}
                   title="Revert to saved"
+                  className="hidden sm:inline-flex"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span className="hidden lg:inline">Revert</span>
@@ -694,7 +697,7 @@ export function RulesPage() {
                     {(["enabled", "shadow", "disabled"] as const).map((m) => (
                       <DropdownMenuItem
                         key={m}
-                        className="sm:hidden"
+                        className="md:hidden"
                         onSelect={() => {
                           if (activeRule && !dirty)
                             setMode.mutate({ rule: activeRule, mode: m });
@@ -713,6 +716,26 @@ export function RulesPage() {
                         </span>
                       </DropdownMenuItem>
                     ))}
+                    <DropdownMenuSeparator className="md:hidden" />
+                    <DropdownMenuItem
+                      className="sm:hidden"
+                      onSelect={() => void doFormat()}
+                    >
+                      <span className="flex items-center gap-2">
+                        <WandSparkles className="h-3.5 w-3.5 text-ink-faint" />
+                        Format code
+                      </span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      className="sm:hidden"
+                      disabled={!dirty}
+                      onSelect={doRevert}
+                    >
+                      <span className="flex items-center gap-2">
+                        <RotateCcw className="h-3.5 w-3.5 text-ink-faint" />
+                        Revert changes
+                      </span>
+                    </DropdownMenuItem>
                     <DropdownMenuSeparator className="sm:hidden" />
                     <DropdownMenuItem onSelect={() => setEditingMeta(true)}>
                       <span className="flex items-center gap-2">
@@ -756,12 +779,13 @@ export function RulesPage() {
               />
 
               {/* Status bar */}
-              <div className="flex h-7 shrink-0 items-center gap-3 border-t border-border bg-rail px-3 font-mono text-[11px] text-ink-faint tabular-nums">
-                <span>
+              <div className="flex h-7 shrink-0 items-center gap-2.5 overflow-hidden border-t border-border bg-rail px-3 font-mono text-[11px] whitespace-nowrap text-ink-faint tabular-nums sm:gap-3">
+                <span className="hidden sm:inline">
                   Ln {cursor.line}, Col {cursor.column}
                 </span>
                 <span
                   className={cn(
+                    "shrink-0",
                     diagnostics.errors > 0 && "text-terracotta",
                     diagnostics.errors === 0 &&
                       diagnostics.warnings > 0 &&
@@ -773,8 +797,12 @@ export function RulesPage() {
                   warning
                   {diagnostics.warnings === 1 ? "" : "s"}
                 </span>
-                {activeRule && <RevisionLabel rule={activeRule} />}
-                <span className="flex items-center gap-1">
+                {activeRule && (
+                  <span className="hidden sm:inline">
+                    <RevisionLabel rule={activeRule} />
+                  </span>
+                )}
+                <span className="flex shrink-0 items-center gap-1">
                   <span
                     className={cn(
                       "h-1.5 w-1.5 rounded-full",
@@ -783,11 +811,14 @@ export function RulesPage() {
                   />
                   {MODE_LABEL[draft.mode].toLowerCase()}
                 </span>
-                {dirty && <span className="text-ink-muted">unsaved</span>}
-                <span className="flex-1" />
+                {dirty && (
+                  <span className="shrink-0 text-ink-muted">unsaved</span>
+                )}
+                <span className="min-w-0 flex-1" />
                 <span
                   title="Language server"
                   className={cn(
+                    "shrink-0",
                     lspStatus === "ready"
                       ? "text-sage"
                       : lspStatus === "offline"
@@ -814,7 +845,7 @@ export function RulesPage() {
                 setWorkbenchOpen(true);
               }}
               className={cn(
-                "flex shrink-0 flex-col border-t border-border bg-canvas xl:h-auto xl:w-[360px] xl:border-t-0 xl:border-l",
+                "flex min-w-0 max-w-full shrink-0 flex-col overflow-hidden border-t border-border bg-canvas xl:h-auto xl:w-[360px] xl:border-t-0 xl:border-l",
                 workbenchOpen ? "h-72" : "h-10",
               )}
             >
@@ -1074,10 +1105,18 @@ function SimulatePanel({
                 setTrigger(v);
             }}
             options={[
-              { value: "completed", label: "on_complete" },
-              { value: "skipped", label: "on_skip" },
-              { value: "overdue", label: "on_overdue" },
-              { value: "day_tick", label: "on_day_tick" },
+              {
+                value: "completed",
+                label: "Completed",
+                description: "on_complete",
+              },
+              { value: "skipped", label: "Skipped", description: "on_skip" },
+              { value: "overdue", label: "Overdue", description: "on_overdue" },
+              {
+                value: "day_tick",
+                label: "Daily check",
+                description: "on_day_tick",
+              },
             ]}
           />
         </div>
@@ -1372,7 +1411,7 @@ function RunsPanel({ rule }: { rule: RuleScript }) {
             <span className="font-mono font-medium text-accent">
               {run.hook}
             </span>
-            {run.shadow && <span className="text-ochre">shadow</span>}
+            {run.shadow && <span className="text-ochre">dry run</span>}
             {run.error && <span className="text-terracotta">error</span>}
             <span
               className="ml-auto text-ink-faint"
