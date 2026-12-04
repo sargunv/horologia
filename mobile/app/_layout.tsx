@@ -48,6 +48,7 @@ function AuthenticatedShell() {
       }}
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen
         name="task/[id]"
         options={{

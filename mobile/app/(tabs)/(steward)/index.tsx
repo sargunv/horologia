@@ -103,6 +103,7 @@ export default function StewardScreen() {
   const handleSend = async (rawText?: string) => {
     const content = (rawText ?? draft).trim();
     if (!content || sendMessage.isPending || isRunning) return;
+    Keyboard.dismiss();
     setDraft("");
 
     try {
@@ -319,11 +320,7 @@ export default function StewardScreen() {
         />
       </Stack.Toolbar>
 
-      <KeyboardAvoidingView
-        behavior="padding"
-        keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 0}
-        style={styles.flex}
-      >
+      <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         {!agentEnabled ? (
           <View style={styles.center}>
             <Text style={[styles.emptyTitle, { color: palette.ink }]}>

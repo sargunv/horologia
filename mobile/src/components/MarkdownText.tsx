@@ -79,7 +79,9 @@ export function MarkdownText({
               >
                 •
               </Text>
-              <Text style={[styles.body, { color, fontSize, lineHeight }]}>
+              <Text
+                style={[styles.bulletText, { color, fontSize, lineHeight }]}
+              >
                 {renderSpans(parseInline(text), color, codeBg)}
               </Text>
             </View>
@@ -87,7 +89,7 @@ export function MarkdownText({
         }
 
         return (
-          <Text key={i} style={[styles.body, { color, fontSize, lineHeight }]}>
+          <Text key={i} style={{ color, fontSize, lineHeight }}>
             {renderSpans(parseInline(line), color, codeBg)}
           </Text>
         );
@@ -146,7 +148,7 @@ const styles = StyleSheet.create({
   bulletMark: {
     fontWeight: "600",
   },
-  body: {
+  bulletText: {
     flex: 1,
   },
   bold: {

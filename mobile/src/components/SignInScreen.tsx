@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useState } from "react";
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -64,6 +65,10 @@ export function SignInScreen() {
     : `${oidcLabel} sign-in ready`;
   const hostDisplay = urlInput.replace(/^https?:\/\//, "").replace(/\/+$/, "");
   const showUrlEditor = editingServer || (!probing && status === null);
+  const closeServerEditor = () => {
+    setEditingServer(false);
+    Keyboard.dismiss();
+  };
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.canvas }]}>
@@ -89,15 +94,32 @@ export function SignInScreen() {
           <View style={styles.controls}>
             {showUrlEditor ? (
               <View style={styles.field}>
-                <Text style={[styles.label, { color: palette.inkMuted }]}>
-                  Server address
-                </Text>
+                <View style={styles.fieldHeader}>
+                  <Text style={[styles.label, { color: palette.inkMuted }]}>
+                    Server address
+                  </Text>
+                  {editingServer && status && (
+                    <Pressable
+                      accessibilityRole="button"
+                      hitSlop={8}
+                      onPress={closeServerEditor}
+                    >
+                      <Text
+                        style={[styles.changeText, { color: palette.accent }]}
+                      >
+                        Done
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
                 <TextInput
                   value={urlInput}
                   onChangeText={setUrlInput}
                   autoCapitalize="none"
                   autoCorrect={false}
                   keyboardType="url"
+                  returnKeyType="done"
+                  onSubmitEditing={closeServerEditor}
                   placeholder="https://horologia.home.sargunv.dev"
                   placeholderTextColor={palette.inkFaint}
                   style={[
@@ -217,6 +239,11 @@ const styles = StyleSheet.create({
   },
   field: {
     gap: 6,
+  },
+  fieldHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
   label: {
     fontSize: 13,
