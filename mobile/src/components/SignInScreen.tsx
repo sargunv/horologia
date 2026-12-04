@@ -123,6 +123,8 @@ export function SignInScreen() {
                   onSubmitEditing={closeServerEditor}
                   placeholder="https://horologia.home.sargunv.dev"
                   placeholderTextColor={palette.inkFaint}
+                  cursorColor={palette.accent}
+                  selectionColor={palette.accentSoft}
                   style={[
                     styles.input,
                     {
@@ -141,7 +143,7 @@ export function SignInScreen() {
                 <Ionicons
                   name="checkmark-circle"
                   size={16}
-                  color={palette.fresh}
+                  color={palette.freshSoftInk}
                 />
                 <Text
                   numberOfLines={1}
@@ -182,11 +184,11 @@ export function SignInScreen() {
             <View style={styles.statusRow}>
               {probing ? (
                 <ExpressiveLoader size="small" />
-              ) : status ? (
-                <Text style={[styles.statusText, { color: palette.fresh }]}>
-                  {status.oidcEnabled
-                    ? `Connected — ${oidcReadyText}`
-                    : "Server reachable"}
+              ) : showUrlEditor && status ? (
+                <Text
+                  style={[styles.statusText, { color: palette.freshSoftInk }]}
+                >
+                  {status.oidcEnabled ? oidcReadyText : "Server reachable"}
                 </Text>
               ) : null}
             </View>

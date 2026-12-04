@@ -60,45 +60,51 @@ export function SessionHistorySheet({
               No previous conversations yet.
             </Text>
           ) : (
-            sessions.slice(0, 12).map((s) => {
-              const active = s.id === selectedSessionId;
-              return (
-                <ListItem
-                  key={s.id}
-                  colors={{
-                    containerColor: active
-                      ? palette.accentSoft
-                      : palette.surface,
-                  }}
-                  modifiers={[
-                    fillMaxWidth(),
-                    clip(Shapes.RoundedCorner(14)),
-                    clickable(() => {
-                      onSelect(s.id);
-                      onDismiss();
-                    }),
-                  ]}
-                >
-                  <ListItem.HeadlineContent>
-                    <Text
-                      color={active ? palette.accentSoftInk : palette.ink}
-                      maxLines={1}
-                      style={{
-                        fontSize: 15,
-                        fontWeight: active ? "600" : "500",
-                      }}
-                    >
-                      {s.title}
-                    </Text>
-                  </ListItem.HeadlineContent>
-                  <ListItem.TrailingContent>
-                    <Text color={palette.inkMuted} style={{ fontSize: 12 }}>
-                      {formatRelativeTime(s.updatedAt)}
-                    </Text>
-                  </ListItem.TrailingContent>
-                </ListItem>
-              );
-            })
+            sessions
+              .filter(
+                (s) =>
+                  s.title !== "New conversation" || s.id === selectedSessionId,
+              )
+              .slice(0, 12)
+              .map((s) => {
+                const active = s.id === selectedSessionId;
+                return (
+                  <ListItem
+                    key={s.id}
+                    colors={{
+                      containerColor: active
+                        ? palette.accentSoft
+                        : palette.surface,
+                    }}
+                    modifiers={[
+                      fillMaxWidth(),
+                      clip(Shapes.RoundedCorner(14)),
+                      clickable(() => {
+                        onSelect(s.id);
+                        onDismiss();
+                      }),
+                    ]}
+                  >
+                    <ListItem.HeadlineContent>
+                      <Text
+                        color={active ? palette.accentSoftInk : palette.ink}
+                        maxLines={1}
+                        style={{
+                          fontSize: 15,
+                          fontWeight: active ? "600" : "500",
+                        }}
+                      >
+                        {s.title}
+                      </Text>
+                    </ListItem.HeadlineContent>
+                    <ListItem.TrailingContent>
+                      <Text color={palette.inkMuted} style={{ fontSize: 12 }}>
+                        {formatRelativeTime(s.updatedAt)}
+                      </Text>
+                    </ListItem.TrailingContent>
+                  </ListItem>
+                );
+              })
           )}
         </Column>
       </ModalBottomSheet>

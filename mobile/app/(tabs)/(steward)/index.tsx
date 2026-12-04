@@ -52,6 +52,7 @@ export default function StewardScreen() {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
     null,
   );
+  const autoSelectedRef = useRef(false);
   const [draft, setDraft] = useState("");
   const [historySheetOpen, setHistorySheetOpen] = useState(false);
   const [expandedToolMsgId, setExpandedToolMsgId] = useState<string | null>(
@@ -88,10 +89,12 @@ export default function StewardScreen() {
 
   useEffect(() => {
     if (
+      !autoSelectedRef.current &&
       selectedSessionId === null &&
       sessionsQuery.data &&
       sessionsQuery.data.length > 0
     ) {
+      autoSelectedRef.current = true;
       setSelectedSessionId(sessionsQuery.data[0]?.id ?? null);
     }
   }, [selectedSessionId, sessionsQuery.data]);
@@ -99,6 +102,9 @@ export default function StewardScreen() {
   const session = sessionQuery.data ?? null;
   const isRunning = session?.running ?? false;
   const sessions = sessionsQuery.data ?? [];
+  const hasMessages = Boolean(
+    session && (session.messages.length > 0 || isRunning),
+  );
 
   const handleSend = async (rawText?: string) => {
     const content = (rawText ?? draft).trim();
@@ -120,14 +126,10 @@ export default function StewardScreen() {
     }
   };
 
-  const handleNewChat = async () => {
-    try {
-      const created = await createSession.mutateAsync(undefined);
-      setSelectedSessionId(created.id);
-      setHistorySheetOpen(false);
-    } catch (err) {
-      showToast({ title: getErrorMessage(err), tone: "error" });
-    }
+  const handleNewChat = () => {
+    autoSelectedRef.current = true;
+    setSelectedSessionId(null);
+    setHistorySheetOpen(false);
   };
 
   const renderProposal = (p: AgentProposal) => {
@@ -242,7 +244,7 @@ export default function StewardScreen() {
             <Text style={[styles.toolText, { color: palette.inkMuted }]}>
               {toolsExpanded
                 ? msg.toolCalls.map((t) => t.tool.replace(/_/g, " ")).join(", ")
-                : `Checked ${toolCount} ${toolCount === 1 ? "tool" : "tools"}`}
+                : "Checked your tasks"}
             </Text>
             <Ionicons
               name={toolsExpanded ? "chevron-up" : "chevron-down"}
@@ -310,15 +312,17 @@ export default function StewardScreen() {
         )}
       </Stack.Toolbar>
 
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button
-          icon={
-            Platform.OS === "ios" ? "square.and.pencil" : MATERIAL_ICONS.edit
-          }
-          accessibilityLabel="New conversation"
-          onPress={() => void handleNewChat()}
-        />
-      </Stack.Toolbar>
+      {hasMessages && (
+        <Stack.Toolbar placement="right">
+          <Stack.Toolbar.Button
+            icon={
+              Platform.OS === "ios" ? "square.and.pencil" : MATERIAL_ICONS.add
+            }
+            accessibilityLabel="New conversation"
+            onPress={handleNewChat}
+          />
+        </Stack.Toolbar>
+      )}
 
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         {!agentEnabled ? (
@@ -336,9 +340,11 @@ export default function StewardScreen() {
             ref={scrollRef}
             contentInsetAdjustmentBehavior="automatic"
             contentContainerStyle={styles.messages}
-            onContentSizeChange={() =>
-              scrollRef.current?.scrollToEnd({ animated: false })
-            }
+            onContentSizeChange={() => {
+              if (hasMessages) {
+                scrollRef.current?.scrollToEnd({ animated: false });
+              }
+            }}
           >
             {(!session || session.messages.length === 0) && !isRunning ? (
               <View style={styles.emptyState}>
@@ -464,7 +470,7 @@ export default function StewardScreen() {
 
         {agentEnabled && (
           <SafeAreaView
-            edges={keyboardOpen ? [] : ["bottom"]}
+            edges={Platform.OS === "ios" && !keyboardOpen ? ["bottom"] : []}
             style={[styles.composerWrap, { backgroundColor: palette.canvas }]}
           >
             <View
@@ -478,6 +484,8 @@ export default function StewardScreen() {
                 onChangeText={setDraft}
                 placeholder="Ask Steward…"
                 placeholderTextColor={palette.inkFaint}
+                cursorColor={palette.accent}
+                selectionColor={palette.accentSoft}
                 multiline
                 maxLength={4000}
                 style={[styles.input, { color: palette.ink }]}
@@ -639,9 +647,9 @@ const styles = StyleSheet.create({
   },
   proposalHead: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     justifyContent: "space-between",
-    gap: 8,
+    gap: 10,
   },
   proposalTitle: {
     fontSize: 15,

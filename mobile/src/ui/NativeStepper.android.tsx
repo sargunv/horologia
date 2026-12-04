@@ -54,12 +54,6 @@ export function NativeStepper({
             contentDescription="Decrease"
           />
         </FilledTonalIconButton>
-        <Text
-          color={palette.ink}
-          style={{ fontSize: 16, fontWeight: "600", textAlign: "center" }}
-        >
-          {String(value)}
-        </Text>
         <FilledTonalIconButton
           enabled={value < max}
           onClick={() => onChange(Math.min(max, value + 1))}

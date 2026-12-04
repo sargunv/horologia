@@ -97,7 +97,7 @@ export function AreasList({
                   ? `${area.overdueCount} overdue`
                   : area.dueCount > 0
                     ? `${area.dueCount} due`
-                    : "Fresh";
+                    : "All caught up";
               const countLine =
                 area.anytimeCount > 0
                   ? `${area.taskCount} ${area.taskCount === 1 ? "task" : "tasks"}, ${area.anytimeCount} anytime`

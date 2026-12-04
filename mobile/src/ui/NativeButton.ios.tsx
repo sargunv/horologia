@@ -3,9 +3,12 @@ import {
   buttonStyle,
   controlSize,
   disabled as disabledMod,
+  foregroundStyle,
   frame,
+  tint,
 } from "@expo/ui/swift-ui/modifiers";
 
+import { useHorologiaTheme } from "../lib/theme";
 import type { SFSymbolName } from "./icons";
 
 export type NativeButtonVariant =
@@ -32,22 +35,27 @@ export function NativeButton({
   systemImage,
   size = "large",
 }: NativeButtonProps) {
+  const palette = useHorologiaTheme();
+  const isDestructive = variant === "destructive";
   const swStyle =
     variant === "filled"
       ? "glassProminent"
-      : variant === "tonal" || variant === "outlined"
+      : variant === "tonal" || variant === "outlined" || isDestructive
         ? "bordered"
         : "plain";
 
   return (
     <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <Button
-        role={variant === "destructive" ? "destructive" : undefined}
+        role={isDestructive ? "destructive" : undefined}
         onPress={onPress}
         modifiers={[
           buttonStyle(swStyle),
           controlSize(size),
           disabledMod(disabled),
+          ...(isDestructive
+            ? [tint(palette.overdue), foregroundStyle(palette.overdue)]
+            : []),
         ]}
       >
         {systemImage ? (

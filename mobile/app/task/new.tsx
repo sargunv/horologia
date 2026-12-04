@@ -85,6 +85,13 @@ export default function NewTaskScreen() {
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button
           icon={Platform.OS === "android" ? MATERIAL_ICONS.check : undefined}
+          tintColor={
+            Platform.OS === "android"
+              ? title.trim()
+                ? palette.accent
+                : palette.border
+              : undefined
+          }
           accessibilityLabel="Add task"
           variant="done"
           disabled={!title.trim() || createTask.isPending}
@@ -110,8 +117,13 @@ export default function NewTaskScreen() {
               onChangeText={setTitle}
               placeholder="e.g., Water patio herbs"
               placeholderTextColor={palette.inkFaint}
+              cursorColor={palette.accent}
+              selectionColor={palette.accentSoft}
               autoFocus
-              style={[styles.titleInput, { color: palette.ink }]}
+              style={[
+                styles.titleInput,
+                { color: palette.ink, fontWeight: title ? "600" : "400" },
+              ]}
             />
             <View
               style={[styles.divider, { backgroundColor: palette.border }]}
@@ -132,6 +144,8 @@ export default function NewTaskScreen() {
               onChangeText={setNotes}
               placeholder="Optional notes"
               placeholderTextColor={palette.inkFaint}
+              cursorColor={palette.accent}
+              selectionColor={palette.accentSoft}
               multiline
               style={[styles.notesInput, { color: palette.ink }]}
             />

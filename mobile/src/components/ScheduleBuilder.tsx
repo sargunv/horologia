@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import type { Schedule, SchedulePreviewResponse } from "../lib/api";
-import { todayLocalDateString } from "../lib/dates";
+import { formatPlainDate, todayLocalDateString } from "../lib/dates";
 import { usePreviewSchedule } from "../lib/queries";
 import { useHorologiaTheme } from "../lib/theme";
 import { ExpressiveLoader } from "../ui/ExpressiveLoader";
@@ -224,13 +224,21 @@ export function ScheduleBuilder({
       <View style={[styles.previewBox, { backgroundColor: palette.subtle }]}>
         <View style={styles.previewHeader}>
           <Text style={[styles.previewTitle, { color: palette.ink }]}>
-            {preview?.summary ?? "Schedule preview"}
+            {preview?.summary
+              ? preview.summary.replace(
+                  /\s*\(stays overdue as one item\)$/i,
+                  "",
+                )
+              : "Schedule preview"}
           </Text>
           {previewMutation.isPending && <ExpressiveLoader size="small" />}
         </View>
         {preview && preview.upcoming.length > 0 && (
           <Text style={[styles.previewDates, { color: palette.inkMuted }]}>
-            Next: {preview.upcoming.map((occ) => occ.label).join(", ")}
+            Next:{" "}
+            {preview.upcoming
+              .map((occ) => formatPlainDate(occ.date))
+              .join(" · ")}
           </Text>
         )}
       </View>

@@ -20,8 +20,23 @@ import {
   useHousehold,
 } from "../src/lib/queries";
 import { useHorologiaTheme } from "../src/lib/theme";
-import { MATERIAL_ICONS } from "../src/ui/icons";
 import { NativeButton } from "../src/ui/NativeButton";
+
+function formatTimeZone(iana: string | undefined): string {
+  if (!iana) return "—";
+  try {
+    const parts = new Intl.DateTimeFormat(undefined, {
+      timeZone: iana,
+      timeZoneName: "longGeneric",
+    }).formatToParts(new Date());
+    const name = parts.find((p) => p.type === "timeZoneName")?.value;
+    if (name) return name;
+  } catch {
+    // Fall back to formatted IANA city name.
+  }
+  const city = iana.split("/").pop()?.replace(/_/g, " ");
+  return city || iana;
+}
 
 export default function SettingsScreen() {
   const palette = useHorologiaTheme();
@@ -32,6 +47,8 @@ export default function SettingsScreen() {
   const householdQuery = useHousehold();
   const awayQuery = useAwayPeriods();
   const deleteAway = useDeleteAwayPeriod();
+
+  const hostDisplay = serverUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
 
   const handleSignOut = () => {
     Alert.alert(
@@ -51,16 +68,17 @@ export default function SettingsScreen() {
   return (
     <>
       <Stack.Screen options={{ title: "Settings" }} />
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button
-          icon={Platform.OS === "android" ? MATERIAL_ICONS.close : undefined}
-          accessibilityLabel="Close settings"
-          variant="done"
-          onPress={() => router.back()}
-        >
-          Done
-        </Stack.Toolbar.Button>
-      </Stack.Toolbar>
+      {Platform.OS === "ios" && (
+        <Stack.Toolbar placement="right">
+          <Stack.Toolbar.Button
+            accessibilityLabel="Close settings"
+            variant="done"
+            onPress={() => router.back()}
+          >
+            Done
+          </Stack.Toolbar.Button>
+        </Stack.Toolbar>
+      )}
 
       <ScrollView
         style={{ flex: 1, backgroundColor: palette.canvas }}
@@ -74,10 +92,8 @@ export default function SettingsScreen() {
           </Text>
           <View style={[styles.group, { backgroundColor: palette.surface }]}>
             <View style={styles.kvRow}>
-              <Text style={[styles.k, { color: palette.inkMuted }]}>
-                Signed in
-              </Text>
-              <Text style={[styles.v, { color: palette.ink }]}>
+              <Text style={[styles.k, { color: palette.ink }]}>Signed in</Text>
+              <Text style={[styles.v, { color: palette.inkMuted }]}>
                 {user?.displayName ?? user?.username ?? "Member"}
               </Text>
             </View>
@@ -85,10 +101,8 @@ export default function SettingsScreen() {
               style={[styles.divider, { backgroundColor: palette.border }]}
             />
             <View style={styles.kvRow}>
-              <Text style={[styles.k, { color: palette.inkMuted }]}>
-                Household
-              </Text>
-              <Text style={[styles.v, { color: palette.ink }]}>
+              <Text style={[styles.k, { color: palette.ink }]}>Household</Text>
+              <Text style={[styles.v, { color: palette.inkMuted }]}>
                 {householdQuery.data?.name ?? "—"}
               </Text>
             </View>
@@ -96,26 +110,22 @@ export default function SettingsScreen() {
               style={[styles.divider, { backgroundColor: palette.border }]}
             />
             <View style={styles.kvRow}>
-              <Text style={[styles.k, { color: palette.inkMuted }]}>
-                Time zone
-              </Text>
-              <Text style={[styles.v, { color: palette.ink }]}>
-                {householdQuery.data?.timezone ?? "—"}
+              <Text style={[styles.k, { color: palette.ink }]}>Time zone</Text>
+              <Text style={[styles.v, { color: palette.inkMuted }]}>
+                {formatTimeZone(householdQuery.data?.timezone)}
               </Text>
             </View>
             <View
               style={[styles.divider, { backgroundColor: palette.border }]}
             />
             <View style={styles.kvRow}>
-              <Text style={[styles.k, { color: palette.inkMuted }]}>
-                Server
-              </Text>
+              <Text style={[styles.k, { color: palette.ink }]}>Server</Text>
               <Text
                 numberOfLines={1}
                 selectable
                 style={[styles.v, { color: palette.inkMuted }]}
               >
-                {serverUrl}
+                {hostDisplay}
               </Text>
             </View>
           </View>
@@ -183,7 +193,7 @@ export default function SettingsScreen() {
             />
             <NativeButton
               label="Add away period"
-              variant="filled"
+              variant="tonal"
               size="regular"
               systemImage="airplane"
               onPress={() => router.push("/settings-away")}
@@ -240,7 +250,6 @@ const styles = StyleSheet.create({
   },
   v: {
     fontSize: 15,
-    fontWeight: "500",
     flexShrink: 1,
     textAlign: "right",
   },

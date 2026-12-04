@@ -17,10 +17,6 @@ import { useWidgetSummary } from "../src/lib/queries";
 import { useHorologiaTheme } from "../src/lib/theme";
 import { ExpressiveLoader } from "../src/ui/ExpressiveLoader";
 
-export const unstable_settings = {
-  initialRouteName: "(tabs)",
-};
-
 function AuthenticatedShell() {
   const palette = useHorologiaTheme();
   const queryClient = useQueryClient();
@@ -80,7 +76,7 @@ function AuthenticatedShell() {
         options={{
           title: "New task",
           presentation: Platform.OS === "ios" ? "formSheet" : "modal",
-          sheetAllowedDetents: [0.7, 1],
+          sheetAllowedDetents: [0.9, 1],
           sheetGrabberVisible: true,
         }}
       />

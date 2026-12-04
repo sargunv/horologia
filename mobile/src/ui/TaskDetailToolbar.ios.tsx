@@ -8,7 +8,7 @@ export interface TaskDetailToolbarProps {
   onSnoozeNextWeek: () => void;
 }
 
-/** Native iOS 26 bottom Stack.Toolbar with prominent Done, Skip, and Snooze menu. */
+/** Native iOS bottom Stack.Toolbar with prominent Complete, Skip, and Snooze menu. */
 export function TaskDetailToolbar({
   completing,
   onComplete,
@@ -25,7 +25,7 @@ export function TaskDetailToolbar({
       >
         Skip
       </Stack.Toolbar.Button>
-      <Stack.Toolbar.Menu icon="clock" title="Snooze">
+      <Stack.Toolbar.Menu icon="moon.zzz" title="Snooze">
         <Stack.Toolbar.MenuAction icon="sunrise" onPress={onSnoozeTomorrow}>
           Until tomorrow
         </Stack.Toolbar.MenuAction>
@@ -38,11 +38,12 @@ export function TaskDetailToolbar({
       </Stack.Toolbar.Menu>
       <Stack.Toolbar.Spacer />
       <Stack.Toolbar.Button
+        icon="checkmark"
         variant="prominent"
         disabled={completing}
         onPress={onComplete}
       >
-        {completing ? "Completing…" : "Done"}
+        {completing ? "Completing…" : "Complete"}
       </Stack.Toolbar.Button>
     </Stack.Toolbar>
   );

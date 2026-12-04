@@ -27,8 +27,11 @@ export default function AddAwayPeriodScreen() {
   const [startDate, setStartDate] = useState(todayLocalDateString);
   const [endDate, setEndDate] = useState(() => addDaysPlainDate(5));
 
+  const canSave = label.trim().length > 0 && !createAway.isPending;
+
   const handleSave = () => {
-    const clean = label.trim() || "Trip";
+    const clean = label.trim();
+    if (!clean) return;
     createAway.mutate(
       { label: clean, startDate, endDate },
       {
@@ -57,9 +60,16 @@ export default function AddAwayPeriodScreen() {
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button
           icon={Platform.OS === "android" ? MATERIAL_ICONS.check : undefined}
+          tintColor={
+            Platform.OS === "android"
+              ? canSave
+                ? palette.accent
+                : palette.border
+              : undefined
+          }
           accessibilityLabel="Save away period"
           variant="done"
-          disabled={createAway.isPending}
+          disabled={!canSave}
           onPress={handleSave}
         >
           {createAway.isPending ? "Saving…" : "Save"}
@@ -82,8 +92,13 @@ export default function AddAwayPeriodScreen() {
               onChangeText={setLabel}
               placeholder="e.g., Weekend in Bend"
               placeholderTextColor={palette.inkFaint}
+              cursorColor={palette.accent}
+              selectionColor={palette.accentSoft}
               autoFocus
-              style={[styles.input, { color: palette.ink }]}
+              style={[
+                styles.input,
+                { color: palette.ink, fontWeight: label ? "500" : "400" },
+              ]}
             />
             <View
               style={[styles.divider, { backgroundColor: palette.border }]}

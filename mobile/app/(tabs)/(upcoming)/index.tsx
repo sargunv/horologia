@@ -87,7 +87,18 @@ export default function UpcomingScreen() {
       );
 
     const groups: TaskListSection[] = [];
+    const overdue = sorted.filter((t) => t.projection.bucket === "overdue");
+    if (overdue.length > 0) {
+      groups.push({
+        key: "overdue",
+        title: "Overdue",
+        tone: "overdue",
+        items: overdue,
+      });
+    }
+
     for (const item of sorted) {
+      if (item.projection.bucket === "overdue") continue;
       const date = item.projection.nextDueDate ?? "Later";
       const last = groups[groups.length - 1];
       if (last && last.key === date) {
@@ -96,12 +107,7 @@ export default function UpcomingScreen() {
         groups.push({
           key: date,
           title: formatSectionDate(date),
-          tone:
-            item.projection.bucket === "overdue"
-              ? "overdue"
-              : item.projection.bucket === "due_today"
-                ? "today"
-                : "muted",
+          tone: item.projection.bucket === "due_today" ? "today" : "muted",
           items: [item],
         });
       }

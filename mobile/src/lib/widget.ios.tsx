@@ -208,13 +208,14 @@ function HorologiaDueWidgetLayout(
   }
 
   // Medium & Large Home Screen layouts with per-row deep links
-  const maxItems = env.widgetFamily === "systemLarge" ? 6 : 3;
+  const maxItems = env.widgetFamily === "systemLarge" ? 7 : 4;
   const visible = items.slice(0, maxItems);
+  const overflowCount = Math.max(0, totalDue - visible.length);
 
   return (
     <VStack
       alignment="leading"
-      spacing={8}
+      spacing={6}
       modifiers={[
         frame({
           maxWidth: Infinity,
@@ -278,7 +279,7 @@ function HorologiaDueWidgetLayout(
           </Text>
         </VStack>
       ) : (
-        <VStack alignment="leading" spacing={7}>
+        <VStack alignment="leading" spacing={6}>
           {visible.map((item) => (
             <Link key={item.id} destination={`horologia://task/${item.id}`}>
               <HStack alignment="center" spacing={7}>
@@ -320,6 +321,17 @@ function HorologiaDueWidgetLayout(
               </HStack>
             </Link>
           ))}
+          {overflowCount > 0 && (
+            <Text
+              modifiers={[
+                font({ size: 11, weight: "medium" }),
+                foregroundStyle({ type: "hierarchical", style: "secondary" }),
+                monospacedDigit(),
+              ]}
+            >
+              {`+${overflowCount} more due`}
+            </Text>
+          )}
         </VStack>
       )}
 

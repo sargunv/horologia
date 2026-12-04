@@ -30,7 +30,7 @@ export default function TabsLayout() {
           src={
             <NativeTabs.Trigger.VectorIcon
               family={MaterialIcons}
-              name="today"
+              name="wb-sunny"
             />
           }
         />

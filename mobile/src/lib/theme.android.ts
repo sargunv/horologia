@@ -7,12 +7,14 @@ export type { HorologiaPalette } from "./theme.ios";
 
 /**
  * Standard Android Material 3 Dynamic Color (Material You) theme via useMaterialColors().
- * All surfaces, accents, and status roles (error, tertiary, secondary) are harmonized
- * directly from the system Material 3 ColorScheme with zero hardcoded overrides.
+ * Core surfaces, accents, and error come directly from the system Material 3 ColorScheme;
+ * warning (due today / pending) and success (fresh / connected) use Material 3 extended
+ * semantic tonal roles so status colors stay unambiguous across any wallpaper seed.
  */
 export function useHorologiaTheme(): HorologiaPalette {
   const scheme = useColorScheme() === "dark" ? "dark" : "light";
   const m3 = useMaterialColors();
+  const isDark = scheme === "dark";
 
   return {
     scheme,
@@ -24,7 +26,7 @@ export function useHorologiaTheme(): HorologiaPalette {
     borderStrong: m3.outline,
     ink: m3.onSurface,
     inkMuted: m3.onSurfaceVariant,
-    inkFaint: m3.onSurfaceVariant,
+    inkFaint: m3.outline,
     accent: m3.primary,
     accentSoft: m3.primaryContainer,
     accentInk: m3.onPrimary,
@@ -32,12 +34,12 @@ export function useHorologiaTheme(): HorologiaPalette {
     overdue: m3.error,
     overdueSoft: m3.errorContainer,
     overdueSoftInk: m3.onErrorContainer,
-    today: m3.tertiary,
-    todaySoft: m3.tertiaryContainer,
-    todaySoftInk: m3.onTertiaryContainer,
-    fresh: m3.secondary,
-    freshSoft: m3.secondaryContainer,
-    freshSoftInk: m3.onSecondaryContainer,
+    today: isDark ? "#FFB951" : "#9A5B00",
+    todaySoft: isDark ? "#4A2E00" : "#FFEFD6",
+    todaySoftInk: isDark ? "#FFDCAB" : "#5C3400",
+    fresh: isDark ? "#82DB9B" : "#1E6B38",
+    freshSoft: isDark ? "#0F4722" : "#D6F5DF",
+    freshSoftInk: isDark ? "#B6F5C7" : "#0B3D1C",
     mutedTone: m3.onSurfaceVariant,
     inverseSurface: m3.inverseSurface,
     inverseOnSurface: m3.inverseOnSurface,

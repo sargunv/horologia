@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ScheduleBuilder } from "../../src/components/ScheduleBuilder";
 import { useUndoToast } from "../../src/components/UndoToast";
@@ -40,6 +41,7 @@ const NO_AREA_VALUE = "__none__";
 
 export default function TaskDetailScreen() {
   const palette = useHorologiaTheme();
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { showToast } = useUndoToast();
@@ -105,6 +107,16 @@ export default function TaskDetailScreen() {
       JSON.stringify(schedule) !== JSON.stringify(item.schedule)
     );
   }, [item, title, notes, areaId, paused, schedule]);
+
+  const sortedEvents = useMemo(() => {
+    const list = [...(eventsQuery.data ?? [])];
+    list.sort((a, b) => {
+      if (a.kind === "created" && b.kind !== "created") return 1;
+      if (b.kind === "created" && a.kind !== "created") return -1;
+      return Date.parse(b.occurredAt) - Date.parse(a.occurredAt);
+    });
+    return list;
+  }, [eventsQuery.data]);
 
   if (tasksQuery.isLoading || !item) {
     return (
@@ -198,22 +210,31 @@ export default function TaskDetailScreen() {
 
   return (
     <View style={[styles.flex, { backgroundColor: palette.canvas }]}>
-      <Stack.Screen options={{ title: item.title }} />
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button
-          icon={Platform.OS === "android" ? MATERIAL_ICONS.check : undefined}
-          accessibilityLabel="Save changes"
-          variant={isDirty ? "done" : "plain"}
-          disabled={!isDirty || updateTask.isPending}
-          onPress={handleSave}
-        >
-          {updateTask.isPending ? "Saving…" : "Save"}
-        </Stack.Toolbar.Button>
-      </Stack.Toolbar>
+      <Stack.Screen options={{ title: "Task" }} />
+      {isDirty && (
+        <Stack.Toolbar placement="right">
+          <Stack.Toolbar.Button
+            icon={Platform.OS === "android" ? MATERIAL_ICONS.check : undefined}
+            tintColor={Platform.OS === "android" ? palette.accent : undefined}
+            accessibilityLabel="Save changes"
+            variant="done"
+            disabled={updateTask.isPending}
+            onPress={handleSave}
+          >
+            {updateTask.isPending ? "Saving…" : "Save"}
+          </Stack.Toolbar.Button>
+        </Stack.Toolbar>
+      )}
 
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[
+          styles.scroll,
+          {
+            paddingBottom:
+              Platform.OS === "android" ? insets.bottom + 116 : 112,
+          },
+        ]}
         keyboardShouldPersistTaps="handled"
       >
         {/* Status summary */}
@@ -235,7 +256,12 @@ export default function TaskDetailScreen() {
               onChangeText={setTitle}
               placeholder="Task title"
               placeholderTextColor={palette.inkFaint}
-              style={[styles.titleInput, { color: palette.ink }]}
+              cursorColor={palette.accent}
+              selectionColor={palette.accentSoft}
+              style={[
+                styles.titleInput,
+                { color: palette.ink, fontWeight: title ? "600" : "400" },
+              ]}
             />
             <View
               style={[styles.divider, { backgroundColor: palette.border }]}
@@ -256,6 +282,8 @@ export default function TaskDetailScreen() {
               onChangeText={setNotes}
               placeholder="Notes, supplies, or instructions"
               placeholderTextColor={palette.inkFaint}
+              cursorColor={palette.accent}
+              selectionColor={palette.accentSoft}
               multiline
               style={[styles.notesInput, { color: palette.ink }]}
             />
@@ -289,12 +317,12 @@ export default function TaskDetailScreen() {
             History
           </Text>
           <View style={[styles.group, { backgroundColor: palette.surface }]}>
-            {(eventsQuery.data ?? []).length === 0 ? (
+            {sortedEvents.length === 0 ? (
               <Text style={[styles.emptyHist, { color: palette.inkFaint }]}>
                 No activity yet.
               </Text>
             ) : (
-              (eventsQuery.data ?? []).map((ev, idx) => {
+              sortedEvents.map((ev, idx) => {
                 const actor = ev.actorUserId
                   ? (userMap.get(ev.actorUserId) ?? "Household member")
                   : "System";
@@ -343,6 +371,16 @@ export default function TaskDetailScreen() {
         onSnoozeTomorrow={() => handleSnooze(tomorrowMorningIso(), "tomorrow")}
         onSnoozeNextWeek={() => handleSnooze(nextWeekMorningIso(), "next week")}
       />
+
+      {Platform.OS === "android" && insets.bottom > 0 && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.androidNavScrim,
+            { height: insets.bottom, backgroundColor: palette.canvas },
+          ]}
+        />
+      )}
     </View>
   );
 }
@@ -421,5 +459,12 @@ const styles = StyleSheet.create({
   },
   histTime: {
     fontSize: 13,
+  },
+  androidNavScrim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 30,
   },
 });

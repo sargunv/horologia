@@ -26,7 +26,11 @@ export function PlatformFab({
         {label ? (
           <ExtendedFloatingActionButton expanded={expanded} onClick={onPress}>
             <ExtendedFloatingActionButton.Icon>
-              <Icon source={MATERIAL_ICONS.add} size={22} />
+              <Icon
+                source={MATERIAL_ICONS.add}
+                size={22}
+                contentDescription={label}
+              />
             </ExtendedFloatingActionButton.Icon>
             <ExtendedFloatingActionButton.Text>
               <Text>{label}</Text>
@@ -34,7 +38,13 @@ export function PlatformFab({
           </ExtendedFloatingActionButton>
         ) : (
           <FloatingActionButton onClick={onPress}>
-            <Icon source={MATERIAL_ICONS.add} size={24} />
+            <FloatingActionButton.Icon>
+              <Icon
+                source={MATERIAL_ICONS.add}
+                size={24}
+                contentDescription="New task"
+              />
+            </FloatingActionButton.Icon>
           </FloatingActionButton>
         )}
       </Host>

@@ -73,7 +73,7 @@ export function TaskList<T extends string = string>({
   const toneStyle = (tone: SectionTone) => {
     if (tone === "overdue") return palette.overdue;
     if (tone === "today") return palette.today;
-    return SECONDARY_STYLE;
+    return palette.inkMuted;
   };
 
   const hasItems = sections.some((s) => s.items.length > 0);
@@ -205,7 +205,7 @@ export function TaskList<T extends string = string>({
                     <Text
                       modifiers={[
                         font({ textStyle: "caption", weight: "medium" }),
-                        foregroundStyle(SECONDARY_STYLE),
+                        foregroundStyle(palette.inkMuted),
                         monospacedDigit(),
                       ]}
                     >
@@ -223,9 +223,10 @@ export function TaskList<T extends string = string>({
                       ? palette.overdue
                       : bucket === "due_today"
                         ? palette.today
-                        : bucket === "fresh"
-                          ? palette.fresh
-                          : SECONDARY_STYLE;
+                        : SECONDARY_STYLE;
+                  const hideRedundantReason =
+                    (section.key === "today" || section.title === "Today") &&
+                    item.projection.reason.toLowerCase() === "today";
                   const circleColor = isCompleting
                     ? palette.fresh
                     : bucket === "overdue"
@@ -290,22 +291,25 @@ export function TaskList<T extends string = string>({
                             )}
                           </VStack>
                           <Spacer />
-                          <Text
-                            modifiers={[
-                              font({
-                                textStyle: "footnote",
-                                weight:
-                                  bucket === "overdue" || bucket === "due_today"
-                                    ? "semibold"
-                                    : "regular",
-                              }),
-                              foregroundStyle(reasonStyle),
-                              monospacedDigit(),
-                              lineLimit(1),
-                            ]}
-                          >
-                            {item.projection.reason}
-                          </Text>
+                          {!hideRedundantReason && (
+                            <Text
+                              modifiers={[
+                                font({
+                                  textStyle: "footnote",
+                                  weight:
+                                    bucket === "overdue" ||
+                                    bucket === "due_today"
+                                      ? "semibold"
+                                      : "regular",
+                                }),
+                                foregroundStyle(reasonStyle),
+                                monospacedDigit(),
+                                lineLimit(1),
+                              ]}
+                            >
+                              {item.projection.reason}
+                            </Text>
+                          )}
                         </HStack>
                       </Button>
                     </HStack>

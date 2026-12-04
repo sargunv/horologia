@@ -249,9 +249,10 @@ export function TaskList<T extends string = string>({
                         ? palette.overdue
                         : bucket === "due_today"
                           ? palette.today
-                          : bucket === "fresh"
-                            ? palette.fresh
-                            : palette.inkMuted;
+                          : palette.inkMuted;
+                    const hideRedundantReason =
+                      (section.key === "today" || section.title === "Today") &&
+                      item.projection.reason.toLowerCase() === "today";
                     const circleTint = isCompleting
                       ? palette.accent
                       : bucket === "overdue"
@@ -325,19 +326,22 @@ export function TaskList<T extends string = string>({
                             verticalAlignment="center"
                             horizontalArrangement={{ spacedBy: 4 }}
                           >
-                            <Text
-                              color={reasonColor}
-                              maxLines={1}
-                              style={{
-                                fontSize: 12,
-                                fontWeight:
-                                  bucket === "overdue" || bucket === "due_today"
-                                    ? "600"
-                                    : "400",
-                              }}
-                            >
-                              {item.projection.reason}
-                            </Text>
+                            {!hideRedundantReason && (
+                              <Text
+                                color={reasonColor}
+                                maxLines={1}
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight:
+                                    bucket === "overdue" ||
+                                    bucket === "due_today"
+                                      ? "600"
+                                      : "400",
+                                }}
+                              >
+                                {item.projection.reason}
+                              </Text>
+                            )}
                             {item.projection.openOccurrenceCount > 1 && (
                               <Badge
                                 containerColor={palette.overdueSoft}

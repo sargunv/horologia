@@ -10,6 +10,7 @@ export default function StewardStackLayout() {
       screenOptions={{
         headerTintColor: Platform.OS === "android" ? palette.ink : undefined,
         headerLargeTitle: false,
+        headerShadowVisible: Platform.OS === "ios",
         headerStyle:
           Platform.OS === "ios"
             ? undefined

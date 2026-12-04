@@ -76,12 +76,18 @@ export function AreasList({
                   : area.dueCount > 0
                     ? palette.today
                     : palette.fresh;
+              const statusColor =
+                area.overdueCount > 0
+                  ? palette.overdue
+                  : area.dueCount > 0
+                    ? palette.today
+                    : palette.freshSoftInk;
               const statusLabel =
                 area.overdueCount > 0
                   ? `${area.overdueCount} overdue`
                   : area.dueCount > 0
                     ? `${area.dueCount} due`
-                    : "Fresh";
+                    : "All caught up";
               const countLine =
                 area.anytimeCount > 0
                   ? `${area.taskCount} ${area.taskCount === 1 ? "task" : "tasks"}, ${area.anytimeCount} anytime`
@@ -136,7 +142,7 @@ export function AreasList({
                               ? "semibold"
                               : "regular",
                         }),
-                        foregroundStyle(dotColor),
+                        foregroundStyle(statusColor),
                         monospacedDigit(),
                       ]}
                     >

@@ -12,6 +12,7 @@ export default function AreasStackLayout() {
         headerLargeTitle: Platform.OS === "ios",
         headerTransparent: Platform.OS === "ios",
         headerLargeTitleShadowVisible: false,
+        headerShadowVisible: Platform.OS === "ios",
         headerStyle:
           Platform.OS === "ios"
             ? undefined
