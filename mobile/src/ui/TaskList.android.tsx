@@ -251,8 +251,10 @@ export function TaskList<T extends string = string>({
                           ? palette.today
                           : palette.inkMuted;
                     const hideRedundantReason =
-                      (section.key === "today" || section.title === "Today") &&
-                      item.projection.reason.toLowerCase() === "today";
+                      ((section.key === "today" || section.title === "Today") &&
+                        item.projection.reason.toLowerCase() === "today") ||
+                      item.projection.reason.toLowerCase() ===
+                        section.title.toLowerCase();
                     const circleTint = isCompleting
                       ? palette.accent
                       : bucket === "overdue"

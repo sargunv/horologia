@@ -237,7 +237,7 @@ export function ScheduleBuilder({
           <Text style={[styles.previewDates, { color: palette.inkMuted }]}>
             Next:{" "}
             {preview.upcoming
-              .map((occ) => formatPlainDate(occ.date))
+              .map((occ) => formatPlainDate(occ.date).replace(/ /g, "\u00A0"))
               .join(" · ")}
           </Text>
         )}

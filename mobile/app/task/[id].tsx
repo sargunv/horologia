@@ -3,13 +3,13 @@ import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ScheduleBuilder } from "../../src/components/ScheduleBuilder";
 import { useUndoToast } from "../../src/components/UndoToast";
@@ -33,7 +33,6 @@ import {
 } from "../../src/lib/queries";
 import { useHorologiaTheme } from "../../src/lib/theme";
 import { ExpressiveLoader } from "../../src/ui/ExpressiveLoader";
-import { MATERIAL_ICONS } from "../../src/ui/icons";
 import { NativeChoiceField } from "../../src/ui/NativeChoiceField";
 import { TaskDetailToolbar } from "../../src/ui/TaskDetailToolbar";
 
@@ -41,7 +40,6 @@ const NO_AREA_VALUE = "__none__";
 
 export default function TaskDetailScreen() {
   const palette = useHorologiaTheme();
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { showToast } = useUndoToast();
@@ -210,12 +208,36 @@ export default function TaskDetailScreen() {
 
   return (
     <View style={[styles.flex, { backgroundColor: palette.canvas }]}>
-      <Stack.Screen options={{ title: "Task" }} />
-      {isDirty && (
+      <Stack.Screen
+        options={{
+          title: "Task",
+          headerRight:
+            Platform.OS === "android" && isDirty
+              ? () => (
+                  <Pressable
+                    onPress={handleSave}
+                    disabled={updateTask.isPending}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Save changes"
+                    style={styles.headerAction}
+                  >
+                    <Text
+                      style={[
+                        styles.headerActionText,
+                        { color: palette.accent },
+                      ]}
+                    >
+                      {updateTask.isPending ? "Saving…" : "Save"}
+                    </Text>
+                  </Pressable>
+                )
+              : undefined,
+        }}
+      />
+      {Platform.OS === "ios" && isDirty && (
         <Stack.Toolbar placement="right">
           <Stack.Toolbar.Button
-            icon={Platform.OS === "android" ? MATERIAL_ICONS.check : undefined}
-            tintColor={Platform.OS === "android" ? palette.accent : undefined}
             accessibilityLabel="Save changes"
             variant="done"
             disabled={updateTask.isPending}
@@ -227,13 +249,11 @@ export default function TaskDetailScreen() {
       )}
 
       <ScrollView
+        style={styles.flex}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={[
           styles.scroll,
-          {
-            paddingBottom:
-              Platform.OS === "android" ? insets.bottom + 116 : 112,
-          },
+          { paddingBottom: Platform.OS === "android" ? 24 : 112 },
         ]}
         keyboardShouldPersistTaps="handled"
       >
@@ -371,16 +391,6 @@ export default function TaskDetailScreen() {
         onSnoozeTomorrow={() => handleSnooze(tomorrowMorningIso(), "tomorrow")}
         onSnoozeNextWeek={() => handleSnooze(nextWeekMorningIso(), "next week")}
       />
-
-      {Platform.OS === "android" && insets.bottom > 0 && (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.androidNavScrim,
-            { height: insets.bottom, backgroundColor: palette.canvas },
-          ]}
-        />
-      )}
     </View>
   );
 }
@@ -460,11 +470,12 @@ const styles = StyleSheet.create({
   histTime: {
     fontSize: 13,
   },
-  androidNavScrim: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 30,
+  headerAction: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  headerActionText: {
+    fontSize: 15,
+    fontWeight: "600",
   },
 });

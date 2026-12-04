@@ -2,14 +2,11 @@ import {
   FilterChip,
   FlowRow,
   Host,
-  Icon,
   SegmentedButton,
   SingleChoiceSegmentedButtonRow,
   Text,
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
-
-import { MATERIAL_ICONS } from "./icons";
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -18,7 +15,8 @@ export interface SegmentedOption<T extends string> {
 
 /**
  * Material 3 selector: uses SingleChoiceSegmentedButtonRow for 2-way switches
- * and a wrapping FlowRow of FilterChips for 3+ choices so labels never clip or overflow.
+ * and compact FilterChips in a FlowRow for 3+ choices so all labels fit cleanly
+ * without truncating or wrapping a lone chip onto a second row.
  */
 export function SegmentedFilter<T extends string>({
   options,
@@ -47,29 +45,21 @@ export function SegmentedFilter<T extends string>({
         </SingleChoiceSegmentedButtonRow>
       ) : (
         <FlowRow
-          horizontalArrangement={{ spacedBy: 8 }}
+          horizontalArrangement={{ spacedBy: 6 }}
           verticalArrangement={{ spacedBy: 4 }}
           modifiers={[fillMaxWidth()]}
         >
-          {options.map((opt) => {
-            const isSelected = value === opt.value;
-            return (
-              <FilterChip
-                key={opt.value}
-                selected={isSelected}
-                onClick={() => onChange(opt.value)}
-              >
-                {isSelected && (
-                  <FilterChip.LeadingIcon>
-                    <Icon source={MATERIAL_ICONS.check} size={16} />
-                  </FilterChip.LeadingIcon>
-                )}
-                <FilterChip.Label>
-                  <Text maxLines={1}>{opt.label}</Text>
-                </FilterChip.Label>
-              </FilterChip>
-            );
-          })}
+          {options.map((opt) => (
+            <FilterChip
+              key={opt.value}
+              selected={value === opt.value}
+              onClick={() => onChange(opt.value)}
+            >
+              <FilterChip.Label>
+                <Text maxLines={1}>{opt.label}</Text>
+              </FilterChip.Label>
+            </FilterChip>
+          ))}
         </FlowRow>
       )}
     </Host>

@@ -95,7 +95,7 @@ export default function TodayScreen() {
     return [
       {
         key: "overdue",
-        title: "Needs attention",
+        title: "Overdue",
         tone: "overdue",
         items: overdue,
       },

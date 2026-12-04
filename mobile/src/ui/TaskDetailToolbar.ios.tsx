@@ -38,7 +38,6 @@ export function TaskDetailToolbar({
       </Stack.Toolbar.Menu>
       <Stack.Toolbar.Spacer />
       <Stack.Toolbar.Button
-        icon="checkmark"
         variant="prominent"
         disabled={completing}
         onPress={onComplete}

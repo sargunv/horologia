@@ -11,6 +11,7 @@ import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useHorologiaTheme } from "../lib/theme";
 import { MATERIAL_ICONS } from "./icons";
 
 export interface TaskDetailToolbarProps {
@@ -21,7 +22,10 @@ export interface TaskDetailToolbarProps {
   onSnoozeNextWeek: () => void;
 }
 
-/** Material 3 Expressive vibrant HorizontalFloatingToolbar with Snooze menu and Done FAB. */
+/**
+ * Material 3 Expressive HorizontalFloatingToolbar in a docked bottom container
+ * so task details and schedule previews are never obscured at any scroll position.
+ */
 export function TaskDetailToolbar({
   completing,
   onComplete,
@@ -29,16 +33,29 @@ export function TaskDetailToolbar({
   onSnoozeTomorrow,
   onSnoozeNextWeek,
 }: TaskDetailToolbarProps) {
+  const palette = useHorologiaTheme();
   const insets = useSafeAreaInsets();
   const [snoozeOpen, setSnoozeOpen] = useState(false);
 
   return (
     <View
-      pointerEvents="box-none"
-      style={[styles.wrap, { bottom: Math.max(insets.bottom, 16) }]}
+      style={[
+        styles.dock,
+        {
+          backgroundColor: palette.canvas,
+          borderTopColor: palette.border,
+          paddingBottom: Math.max(insets.bottom, 12),
+        },
+      ]}
     >
       <Host matchContents>
-        <HorizontalFloatingToolbar variant="vibrant">
+        <HorizontalFloatingToolbar
+          variant="standard"
+          colors={{
+            fabContainerColor: palette.accent,
+            fabContentColor: palette.accentInk,
+          }}
+        >
           <IconButton onClick={onSkip}>
             <Icon
               source={MATERIAL_ICONS.skipNext}
@@ -96,7 +113,7 @@ export function TaskDetailToolbar({
             <Icon
               source={MATERIAL_ICONS.check}
               size={24}
-              contentDescription="Mark done"
+              contentDescription="Complete task"
             />
           </HorizontalFloatingToolbar.FloatingActionButton>
         </HorizontalFloatingToolbar>
@@ -106,11 +123,9 @@ export function TaskDetailToolbar({
 }
 
 const styles = StyleSheet.create({
-  wrap: {
-    position: "absolute",
-    left: 0,
-    right: 0,
+  dock: {
     alignItems: "center",
-    zIndex: 40,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
 });
