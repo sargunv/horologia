@@ -134,16 +134,16 @@ export default function StewardScreen() {
     const isPending = p.status === "pending";
     const statusTone =
       p.status === "applied"
-        ? palette.sage
+        ? palette.freshSoftInk
         : p.status === "dismissed"
           ? palette.inkFaint
-          : palette.ochre;
+          : palette.todaySoftInk;
     const statusBg =
       p.status === "applied"
-        ? palette.sageSoft
+        ? palette.freshSoft
         : p.status === "dismissed"
           ? palette.subtle
-          : palette.ochreSoft;
+          : palette.todaySoft;
 
     return (
       <View
@@ -164,7 +164,7 @@ export default function StewardScreen() {
           {p.summary}
         </Text>
         {p.resultSummary && (
-          <Text style={[styles.proposalResult, { color: palette.sage }]}>
+          <Text style={[styles.proposalResult, { color: palette.fresh }]}>
             {p.resultSummary}
           </Text>
         )}
@@ -232,7 +232,7 @@ export default function StewardScreen() {
         {!isUser && toolCount > 0 && (
           <Pressable
             onPress={() => setExpandedToolMsgId(toolsExpanded ? null : msg.id)}
-            style={[styles.toolStrip, { backgroundColor: palette.rail }]}
+            style={[styles.toolStrip, { backgroundColor: palette.subtle }]}
           >
             <Ionicons
               name="construct-outline"
@@ -348,14 +348,17 @@ export default function StewardScreen() {
                     { backgroundColor: palette.accentSoft },
                   ]}
                 >
-                  <Ionicons name="sparkles" size={26} color={palette.accent} />
+                  <Ionicons
+                    name="sparkles"
+                    size={26}
+                    color={palette.accentSoftInk}
+                  />
                 </View>
                 <Text style={[styles.emptyTitle, { color: palette.ink }]}>
-                  Household Steward
+                  Steward
                 </Text>
                 <Text style={[styles.emptyBody, { color: palette.inkMuted }]}>
-                  Ask to plan schedules, adjust routines, or review what needs
-                  attention. Changes are proposed for your approval.
+                  Ask to create tasks, adjust schedules, or check what's due.
                 </Text>
                 <View style={styles.starters}>
                   {STARTERS.map((prompt) => (
@@ -427,11 +430,14 @@ export default function StewardScreen() {
                   <View
                     style={[
                       styles.errorBox,
-                      { backgroundColor: palette.terracottaSoft },
+                      { backgroundColor: palette.overdueSoft },
                     ]}
                   >
                     <Text
-                      style={[styles.errorText, { color: palette.terracotta }]}
+                      style={[
+                        styles.errorText,
+                        { color: palette.overdueSoftInk },
+                      ]}
                     >
                       {session.lastError}
                     </Text>
@@ -481,10 +487,7 @@ export default function StewardScreen() {
                   onPress={() => cancelRun.mutate(selectedSessionId)}
                   accessibilityRole="button"
                   accessibilityLabel="Stop Steward"
-                  style={[
-                    styles.sendBtn,
-                    { backgroundColor: palette.terracotta },
-                  ]}
+                  style={[styles.sendBtn, { backgroundColor: palette.overdue }]}
                 >
                   <Ionicons name="stop" size={16} color="#ffffff" />
                 </Pressable>
@@ -551,8 +554,7 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: 22,
-    fontWeight: "600",
-    fontFamily: Platform.select({ ios: "Georgia", default: "serif" }),
+    fontWeight: "700",
   },
   emptyBody: {
     fontSize: 14,

@@ -191,10 +191,10 @@ export default function TaskDetailScreen() {
 
   const statusTone =
     item.projection.bucket === "overdue"
-      ? palette.terracotta
+      ? palette.overdue
       : item.projection.bucket === "due_today"
-        ? palette.ochre
-        : palette.sage;
+        ? palette.today
+        : palette.fresh;
 
   return (
     <View style={[styles.flex, { backgroundColor: palette.canvas }]}>
@@ -277,7 +277,7 @@ export default function TaskDetailScreen() {
           <Host
             matchContents={{ vertical: true }}
             colorScheme={palette.scheme}
-            seedColor={palette.accent}
+            style={styles.hostStretch}
           >
             <Switch label="Paused" value={paused} onValueChange={setPaused} />
           </Host>
@@ -349,6 +349,7 @@ export default function TaskDetailScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  hostStretch: { alignSelf: "stretch" },
   center: {
     flex: 1,
     alignItems: "center",

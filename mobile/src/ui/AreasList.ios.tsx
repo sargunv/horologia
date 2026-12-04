@@ -12,7 +12,6 @@ import {
   VStack,
 } from "@expo/ui/swift-ui";
 import {
-  background,
   buttonStyle,
   contentShape,
   font,
@@ -23,13 +22,14 @@ import {
   listStyle,
   monospacedDigit,
   refreshable,
-  scrollContentBackground,
   shapes,
-  tint,
 } from "@expo/ui/swift-ui/modifiers";
 
 import type { AreaSummary } from "../lib/api";
 import { useHorologiaTheme } from "../lib/theme";
+
+const PRIMARY_STYLE = { type: "hierarchical", style: "primary" } as const;
+const SECONDARY_STYLE = { type: "hierarchical", style: "secondary" } as const;
 
 export interface AreasListProps {
   areas: AreaSummary[];
@@ -48,22 +48,11 @@ export function AreasList({
   const palette = useHorologiaTheme();
 
   return (
-    <Host style={{ flex: 1 }} colorScheme={palette.scheme}>
-      <List
-        modifiers={[
-          listStyle("insetGrouped"),
-          scrollContentBackground("hidden"),
-          background(palette.canvas),
-          refreshable(onRefresh),
-          tint(palette.accent),
-        ]}
-      >
+    <Host style={{ flex: 1 }}>
+      <List modifiers={[listStyle("insetGrouped"), refreshable(onRefresh)]}>
         {loading ? (
           <Section>
-            <HStack
-              alignment="center"
-              modifiers={[listRowBackground(palette.canvas)]}
-            >
+            <HStack alignment="center" modifiers={[listRowBackground("clear")]}>
               <Spacer />
               <ProgressView />
               <Spacer />
@@ -75,7 +64,7 @@ export function AreasList({
               title="No areas yet"
               systemImage="square.grid.2x2"
               description="Group tasks by room or domain like Kitchen, Patio, or Car."
-              modifiers={[listRowBackground(palette.canvas)]}
+              modifiers={[listRowBackground("clear")]}
             />
           </Section>
         ) : (
@@ -83,10 +72,10 @@ export function AreasList({
             {areas.map((area) => {
               const dotColor =
                 area.overdueCount > 0
-                  ? palette.terracotta
+                  ? palette.overdue
                   : area.dueCount > 0
-                    ? palette.ochre
-                    : palette.sage;
+                    ? palette.today
+                    : palette.fresh;
               const statusLabel =
                 area.overdueCount > 0
                   ? `${area.overdueCount} overdue`
@@ -102,10 +91,7 @@ export function AreasList({
                 <Button
                   key={area.id}
                   onPress={() => onSelectArea(area)}
-                  modifiers={[
-                    buttonStyle("plain"),
-                    listRowBackground(palette.surface),
-                  ]}
+                  modifiers={[buttonStyle("plain")]}
                 >
                   <HStack
                     alignment="center"
@@ -124,7 +110,7 @@ export function AreasList({
                       <Text
                         modifiers={[
                           font({ textStyle: "body", weight: "semibold" }),
-                          foregroundStyle(palette.ink),
+                          foregroundStyle(PRIMARY_STYLE),
                           lineLimit(1),
                         ]}
                       >
@@ -133,7 +119,7 @@ export function AreasList({
                       <Text
                         modifiers={[
                           font({ textStyle: "footnote" }),
-                          foregroundStyle(palette.inkFaint),
+                          foregroundStyle(SECONDARY_STYLE),
                           monospacedDigit(),
                         ]}
                       >
@@ -159,7 +145,7 @@ export function AreasList({
                     <Image
                       systemName="chevron.right"
                       size={12}
-                      color={palette.inkFaint}
+                      modifiers={[foregroundStyle(SECONDARY_STYLE)]}
                     />
                   </HStack>
                 </Button>

@@ -1,8 +1,7 @@
 import { DatePicker, Host, VStack } from "@expo/ui/swift-ui";
-import { datePickerStyle, tint } from "@expo/ui/swift-ui/modifiers";
+import { datePickerStyle } from "@expo/ui/swift-ui/modifiers";
 
 import { formatDateToPlain, parsePlainDate } from "../lib/dates";
-import { useHorologiaTheme } from "../lib/theme";
 
 export interface NativeDateFieldProps {
   label: string;
@@ -17,16 +16,15 @@ export function NativeDateField({
   minDate,
   onChange,
 }: NativeDateFieldProps) {
-  const palette = useHorologiaTheme();
   return (
-    <Host matchContents={{ vertical: true }} colorScheme={palette.scheme}>
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <DatePicker
         title={label}
         selection={parsePlainDate(value)}
         range={minDate ? { start: parsePlainDate(minDate) } : undefined}
         displayedComponents={["date"]}
         onDateChange={(date) => onChange(formatDateToPlain(date))}
-        modifiers={[datePickerStyle("compact"), tint(palette.accent)]}
+        modifiers={[datePickerStyle("compact")]}
       />
     </Host>
   );
@@ -43,9 +41,8 @@ export function NativeDateRangeField({
   endDate,
   onChange,
 }: NativeDateRangeFieldProps) {
-  const palette = useHorologiaTheme();
   return (
-    <Host matchContents={{ vertical: true }} colorScheme={palette.scheme}>
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <VStack spacing={10}>
         <DatePicker
           title="Starts"
@@ -58,7 +55,7 @@ export function NativeDateRangeField({
               endDate: endDate < nextStart ? nextStart : endDate,
             });
           }}
-          modifiers={[datePickerStyle("compact"), tint(palette.accent)]}
+          modifiers={[datePickerStyle("compact")]}
         />
         <DatePicker
           title="Ends"
@@ -68,7 +65,7 @@ export function NativeDateRangeField({
           onDateChange={(date) => {
             onChange({ startDate, endDate: formatDateToPlain(date) });
           }}
-          modifiers={[datePickerStyle("compact"), tint(palette.accent)]}
+          modifiers={[datePickerStyle("compact")]}
         />
       </VStack>
     </Host>

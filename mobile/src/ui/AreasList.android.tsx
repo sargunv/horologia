@@ -22,7 +22,7 @@ import {
 } from "@expo/ui/jetpack-compose/modifiers";
 
 import type { AreaSummary } from "../lib/api";
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
+import { useHorologiaTheme } from "../lib/theme";
 import { MATERIAL_ICONS } from "./icons";
 
 export interface AreasListProps {
@@ -43,12 +43,7 @@ export function AreasList({
   const palette = useHorologiaTheme();
 
   return (
-    <Host
-      style={{ flex: 1 }}
-      colorScheme={palette.scheme}
-      seedColor={palette.accent}
-      colorOverrides={composeColorOverrides(palette)}
-    >
+    <Host style={{ flex: 1 }}>
       <PullToRefreshBox
         isRefreshing={refreshing}
         onRefresh={() => void onRefresh()}
@@ -64,10 +59,7 @@ export function AreasList({
               contentAlignment="center"
               modifiers={[fillMaxWidth(), padding(0, 48, 0, 48)]}
             >
-              <LoadingIndicator
-                color={palette.accent}
-                modifiers={[size(44, 44)]}
-              />
+              <LoadingIndicator modifiers={[size(44, 44)]} />
             </Box>
           ) : areas.length === 0 ? (
             <Column
@@ -92,14 +84,14 @@ export function AreasList({
             areas.map((area, idx) => {
               const isFirst = idx === 0;
               const isLast = idx === areas.length - 1;
-              const topR = isFirst ? 18 : 4;
-              const bottomR = isLast ? 18 : 4;
+              const topR = isFirst ? 20 : 4;
+              const bottomR = isLast ? 20 : 4;
               const dotColor =
                 area.overdueCount > 0
-                  ? palette.terracotta
+                  ? palette.overdue
                   : area.dueCount > 0
-                    ? palette.ochre
-                    : palette.sage;
+                    ? palette.today
+                    : palette.fresh;
               const statusLabel =
                 area.overdueCount > 0
                   ? `${area.overdueCount} overdue`
@@ -117,7 +109,7 @@ export function AreasList({
                   colors={{
                     containerColor: palette.surface,
                     contentColor: palette.ink,
-                    supportingContentColor: palette.inkFaint,
+                    supportingContentColor: palette.inkMuted,
                   }}
                   modifiers={[
                     fillMaxWidth(),
@@ -151,7 +143,7 @@ export function AreasList({
                     </Text>
                   </ListItem.HeadlineContent>
                   <ListItem.SupportingContent>
-                    <Text color={palette.inkFaint} style={{ fontSize: 13 }}>
+                    <Text color={palette.inkMuted} style={{ fontSize: 13 }}>
                       {countLine}
                     </Text>
                   </ListItem.SupportingContent>
@@ -175,7 +167,7 @@ export function AreasList({
                       <Icon
                         source={MATERIAL_ICONS.chevronRight}
                         size={18}
-                        tint={palette.inkFaint}
+                        tint={palette.inkMuted}
                       />
                     </Row>
                   </ListItem.TrailingContent>

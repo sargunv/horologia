@@ -1,7 +1,4 @@
 import { Host, Stepper } from "@expo/ui/swift-ui";
-import { tint } from "@expo/ui/swift-ui/modifiers";
-
-import { useHorologiaTheme } from "../lib/theme";
 
 export interface NativeStepperProps {
   label: string;
@@ -18,16 +15,14 @@ export function NativeStepper({
   max = 365,
   onChange,
 }: NativeStepperProps) {
-  const palette = useHorologiaTheme();
   return (
-    <Host matchContents={{ vertical: true }} colorScheme={palette.scheme}>
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <Stepper
         label={label}
         value={value}
         min={min}
         max={max}
         onValueChange={onChange}
-        modifiers={[tint(palette.accent)]}
       />
     </Host>
   );

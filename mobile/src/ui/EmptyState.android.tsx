@@ -15,7 +15,7 @@ import {
   size,
 } from "@expo/ui/jetpack-compose/modifiers";
 
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
+import { useHorologiaTheme } from "../lib/theme";
 import {
   MATERIAL_ICONS,
   type MaterialIconKey,
@@ -40,12 +40,7 @@ export function EmptyState({
 }: EmptyStateProps) {
   const palette = useHorologiaTheme();
   return (
-    <Host
-      style={{ flex: 1 }}
-      colorScheme={palette.scheme}
-      seedColor={palette.accent}
-      colorOverrides={composeColorOverrides(palette)}
-    >
+    <Host style={{ flex: 1 }}>
       <Column
         horizontalAlignment="center"
         verticalArrangement="center"
@@ -62,7 +57,7 @@ export function EmptyState({
           <Icon
             source={MATERIAL_ICONS[androidIcon]}
             size={30}
-            tint={palette.accent}
+            tint={palette.accentSoftInk}
           />
         </Box>
         <Text

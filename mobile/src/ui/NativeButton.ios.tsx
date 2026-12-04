@@ -4,10 +4,8 @@ import {
   controlSize,
   disabled as disabledMod,
   frame,
-  tint,
 } from "@expo/ui/swift-ui/modifiers";
 
-import { useHorologiaTheme } from "../lib/theme";
 import type { SFSymbolName } from "./icons";
 
 export type NativeButtonVariant =
@@ -34,7 +32,6 @@ export function NativeButton({
   systemImage,
   size = "large",
 }: NativeButtonProps) {
-  const palette = useHorologiaTheme();
   const swStyle =
     variant === "filled"
       ? "glassProminent"
@@ -43,14 +40,13 @@ export function NativeButton({
         : "plain";
 
   return (
-    <Host matchContents={{ vertical: true }} colorScheme={palette.scheme}>
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <Button
         role={variant === "destructive" ? "destructive" : undefined}
         onPress={onPress}
         modifiers={[
           buttonStyle(swStyle),
           controlSize(size),
-          tint(variant === "destructive" ? palette.terracotta : palette.accent),
           disabledMod(disabled),
         ]}
       >

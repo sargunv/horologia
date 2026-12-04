@@ -8,7 +8,7 @@ export default function AreasStackLayout() {
   return (
     <Stack
       screenOptions={{
-        headerTintColor: palette.accent,
+        headerTintColor: Platform.OS === "android" ? palette.ink : undefined,
         headerLargeTitle: Platform.OS === "ios",
         headerTransparent: Platform.OS === "ios",
         headerLargeTitleShadowVisible: false,

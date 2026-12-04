@@ -10,7 +10,7 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#faf8f4"
+      "backgroundColor": "#ffffff"
     },
     "ios": {
       "supportsTablet": true,
@@ -40,7 +40,7 @@
             {
               "name": "HorologiaDueWidget",
               "displayName": "Horologia Due",
-              "description": "Calm snapshot of overdue and due-today household tasks.",
+              "description": "Overdue and due-today tasks.",
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",

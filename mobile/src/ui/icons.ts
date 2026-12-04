@@ -9,6 +9,8 @@ export const MATERIAL_ICONS = {
   check: require("../../assets/icons/check.xml") as ImageSourcePropType,
   checkCircle:
     require("../../assets/icons/check_circle.xml") as ImageSourcePropType,
+  radioUnchecked:
+    require("../../assets/icons/radio_button_unchecked.xml") as ImageSourcePropType,
   close: require("../../assets/icons/close.xml") as ImageSourcePropType,
   delete: require("../../assets/icons/delete.xml") as ImageSourcePropType,
   settings: require("../../assets/icons/settings.xml") as ImageSourcePropType,

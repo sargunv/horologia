@@ -1,13 +1,10 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { NativeTabs } from "expo-router/native-tabs";
 import { useMemo } from "react";
-import { Platform } from "react-native";
 
 import { useTasks } from "../../src/lib/queries";
-import { useHorologiaTheme } from "../../src/lib/theme";
 
 export default function TabsLayout() {
-  const palette = useHorologiaTheme();
   const { data: tasks } = useTasks();
 
   const dueCount = useMemo(() => {
@@ -22,9 +19,6 @@ export default function TabsLayout() {
 
   return (
     <NativeTabs
-      tintColor={palette.accent}
-      indicatorColor={palette.accentSoft}
-      backgroundColor={Platform.OS === "android" ? palette.rail : undefined}
       labelVisibilityMode="labeled"
       minimizeBehavior="onScrollDown"
       tabBarRespectsIMEInsets

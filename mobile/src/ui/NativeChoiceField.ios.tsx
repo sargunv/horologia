@@ -4,10 +4,7 @@ import {
   foregroundStyle,
   pickerStyle,
   tag,
-  tint,
 } from "@expo/ui/swift-ui/modifiers";
-
-import { useHorologiaTheme } from "../lib/theme";
 
 export interface ChoiceOption<T extends string> {
   value: T;
@@ -25,14 +22,13 @@ export function NativeChoiceField<T extends string>({
   value: T;
   onChange: (next: T) => void;
 }) {
-  const palette = useHorologiaTheme();
   return (
-    <Host matchContents={{ vertical: true }} colorScheme={palette.scheme}>
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <HStack alignment="center" spacing={12}>
         <Text
           modifiers={[
             font({ textStyle: "body" }),
-            foregroundStyle(palette.inkMuted),
+            foregroundStyle({ type: "hierarchical", style: "secondary" }),
           ]}
         >
           {label}
@@ -42,7 +38,7 @@ export function NativeChoiceField<T extends string>({
           label={label}
           selection={value}
           onSelectionChange={onChange}
-          modifiers={[pickerStyle("menu"), tint(palette.accent)]}
+          modifiers={[pickerStyle("menu")]}
         >
           {options.map((opt) => (
             <Text key={opt.value} modifiers={[tag(opt.value)]}>

@@ -4,10 +4,13 @@ import {
   Row,
   Text,
 } from "@expo/ui/jetpack-compose";
-import { fillMaxWidth, weight } from "@expo/ui/jetpack-compose/modifiers";
+import {
+  fillMaxWidth,
+  padding,
+  weight,
+} from "@expo/ui/jetpack-compose/modifiers";
 
 import type { Weekday } from "../lib/api";
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
 
 const DAYS: ReadonlyArray<{ key: Weekday; short: string }> = [
   { key: "mon", short: "M" },
@@ -19,10 +22,6 @@ const DAYS: ReadonlyArray<{ key: Weekday; short: string }> = [
   { key: "sun", short: "S" },
 ];
 
-/**
- * Compact 7-day toggle row using Material 3 ToggleButtons (avoids the 18dp checkmark
- * crowding inside a 7-segment MultiChoiceSegmentedButtonRow).
- */
 export function WeekdayRow({
   selected,
   onChange,
@@ -30,15 +29,12 @@ export function WeekdayRow({
   selected: Weekday[];
   onChange: (next: Weekday[]) => void;
 }) {
-  const palette = useHorologiaTheme();
   return (
-    <Host
-      matchContents={{ vertical: true }}
-      colorScheme={palette.scheme}
-      seedColor={palette.accent}
-      colorOverrides={composeColorOverrides(palette)}
-    >
-      <Row horizontalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth()]}>
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
+      <Row
+        horizontalArrangement={{ spacedBy: 4 }}
+        modifiers={[fillMaxWidth(), padding(0, 2, 0, 2)]}
+      >
         {DAYS.map(({ key, short }) => {
           const isOn = selected.includes(key);
           return (
@@ -54,12 +50,6 @@ export function WeekdayRow({
                   const filtered = selected.filter((d) => d !== key);
                   onChange(filtered.length > 0 ? filtered : [key]);
                 }
-              }}
-              colors={{
-                containerColor: palette.subtle,
-                contentColor: palette.inkMuted,
-                checkedContainerColor: palette.accent,
-                checkedContentColor: palette.accentInk,
               }}
               modifiers={[weight(1)]}
             >

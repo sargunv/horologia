@@ -1,7 +1,5 @@
 import { Host, Picker, Text } from "@expo/ui/swift-ui";
-import { pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
-
-import { useHorologiaTheme } from "../lib/theme";
+import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -17,13 +15,12 @@ export function SegmentedFilter<T extends string>({
   value: T;
   onChange: (next: T) => void;
 }) {
-  const palette = useHorologiaTheme();
   return (
-    <Host matchContents={{ vertical: true }} colorScheme={palette.scheme}>
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <Picker<T>
         selection={value}
         onSelectionChange={onChange}
-        modifiers={[pickerStyle("segmented"), tint(palette.accent)]}
+        modifiers={[pickerStyle("segmented")]}
       >
         {options.map((opt) => (
           <Text key={opt.value} modifiers={[tag(opt.value)]}>

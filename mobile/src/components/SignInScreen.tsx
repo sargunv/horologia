@@ -81,13 +81,14 @@ export function SignInScreen() {
             <View
               style={[styles.mark, { backgroundColor: palette.accentSoft }]}
             >
-              <Ionicons name="time-outline" size={32} color={palette.accent} />
+              <Ionicons
+                name="time-outline"
+                size={32}
+                color={palette.accentSoftInk}
+              />
             </View>
             <Text style={[styles.wordmark, { color: palette.ink }]}>
               Horologia
-            </Text>
-            <Text style={[styles.subtitle, { color: palette.inkMuted }]}>
-              Calm household rhythm for recurring chores and home routines.
             </Text>
           </View>
 
@@ -135,12 +136,12 @@ export function SignInScreen() {
             ) : (
               <Pressable
                 onPress={() => setEditingServer(true)}
-                style={[styles.serverPill, { backgroundColor: palette.rail }]}
+                style={[styles.serverPill, { backgroundColor: palette.subtle }]}
               >
                 <Ionicons
                   name="checkmark-circle"
                   size={16}
-                  color={palette.sage}
+                  color={palette.fresh}
                 />
                 <Text
                   numberOfLines={1}
@@ -158,10 +159,12 @@ export function SignInScreen() {
               <View
                 style={[
                   styles.errorBox,
-                  { backgroundColor: palette.terracottaSoft },
+                  { backgroundColor: palette.overdueSoft },
                 ]}
               >
-                <Text style={[styles.errorText, { color: palette.terracotta }]}>
+                <Text
+                  style={[styles.errorText, { color: palette.overdueSoftInk }]}
+                >
                   {error}
                 </Text>
               </View>
@@ -180,16 +183,12 @@ export function SignInScreen() {
               {probing ? (
                 <ExpressiveLoader size="small" />
               ) : status ? (
-                <Text style={[styles.statusText, { color: palette.sage }]}>
+                <Text style={[styles.statusText, { color: palette.fresh }]}>
                   {status.oidcEnabled
                     ? `Connected — ${oidcReadyText}`
                     : "Server reachable"}
                 </Text>
-              ) : (
-                <Text style={[styles.statusText, { color: palette.inkFaint }]}>
-                  Sign in directly through your household identity provider.
-                </Text>
-              )}
+              ) : null}
             </View>
           </View>
         </View>
@@ -223,16 +222,9 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   wordmark: {
-    fontSize: 34,
-    fontWeight: "600",
-    fontFamily: Platform.select({ ios: "Georgia", default: "serif" }),
-    letterSpacing: -0.6,
-  },
-  subtitle: {
-    fontSize: 15,
-    lineHeight: 22,
-    textAlign: "center",
-    maxWidth: 300,
+    fontSize: 32,
+    fontWeight: "700",
+    letterSpacing: -0.5,
   },
   controls: {
     gap: 14,

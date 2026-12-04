@@ -36,20 +36,18 @@ function HorologiaDueWidgetLayout(
   "widget";
   const dark = env.colorScheme === "dark";
   const accented = env.widgetRenderingMode === "accented";
-  const bg = dark ? "#171513" : "#faf8f4";
-  const ink = dark ? "#f2ece4" : "#23201c";
-  const muted = dark ? "#b6aa9c" : "#5e564d";
-  const accent = dark ? "#6ea88c" : "#2d5a47";
-  const terracotta = dark ? "#df745b" : "#b84a32";
-  const ochre = dark ? "#dda54f" : "#a86f1c";
-  const sage = dark ? "#73ad88" : "#4c7c60";
+  const bg = dark ? "#1C1C1E" : "#FFFFFF";
+  const accentColor = dark ? "#0A84FF" : "#007AFF";
+  const overdueColor = dark ? "#FF453A" : "#FF3B30";
+  const todayColor = dark ? "#FF9F0A" : "#FF9500";
+  const freshColor = dark ? "#30D158" : "#34C759";
 
   const items = Array.isArray(props.items) ? props.items : [];
   const overdueCount = props.overdueCount ?? 0;
   const dueTodayCount = props.dueTodayCount ?? 0;
   const totalDue = overdueCount + dueTodayCount;
   const badgeColor =
-    overdueCount > 0 ? terracotta : totalDue > 0 ? ochre : sage;
+    overdueCount > 0 ? overdueColor : totalDue > 0 ? todayColor : freshColor;
 
   // Lock Screen inline family
   if (env.widgetFamily === "accessoryInline") {
@@ -93,11 +91,7 @@ function HorologiaDueWidgetLayout(
         ]}
       >
         <HStack alignment="center" spacing={4}>
-          <Text
-            modifiers={[
-              font({ size: 12, weight: "semibold", design: "serif" }),
-            ]}
-          >
+          <Text modifiers={[font({ size: 12, weight: "semibold" })]}>
             Horologia
           </Text>
           <Spacer />
@@ -112,7 +106,7 @@ function HorologiaDueWidgetLayout(
         </HStack>
         {visible.length === 0 ? (
           <Text modifiers={[font({ size: 12 }), lineLimit(1)]}>
-            Nothing due right now
+            No tasks due
           </Text>
         ) : (
           visible.map((item) => (
@@ -125,7 +119,7 @@ function HorologiaDueWidgetLayout(
     );
   }
 
-  // Compact small Home Screen layout (glanceable count + titles, no crushed trailing column)
+  // Compact small Home Screen layout
   if (env.widgetFamily === "systemSmall") {
     const visible = items.slice(0, 2);
     return (
@@ -147,13 +141,13 @@ function HorologiaDueWidgetLayout(
           <Image
             systemName="clock.badge.checkmark"
             size={13}
-            color={accent}
+            color={accentColor}
             modifiers={[widgetAccentedRenderingMode("accented")]}
           />
           <Text
             modifiers={[
-              font({ size: 13, weight: "semibold", design: "serif" }),
-              foregroundStyle(ink),
+              font({ size: 13, weight: "semibold" }),
+              foregroundStyle({ type: "hierarchical", style: "primary" }),
               lineLimit(1),
             ]}
           >
@@ -176,11 +170,11 @@ function HorologiaDueWidgetLayout(
           <Text
             modifiers={[
               font({ size: 12 }),
-              foregroundStyle(muted),
+              foregroundStyle({ type: "hierarchical", style: "secondary" }),
               lineLimit(2),
             ]}
           >
-            Nothing due right now
+            No tasks due
           </Text>
         ) : (
           <VStack alignment="leading" spacing={4}>
@@ -191,13 +185,13 @@ function HorologiaDueWidgetLayout(
                     item.overdue ? "exclamationmark.circle.fill" : "circle"
                   }
                   size={11}
-                  color={item.overdue ? terracotta : ochre}
+                  color={item.overdue ? overdueColor : todayColor}
                   modifiers={[widgetAccentedRenderingMode("accented")]}
                 />
                 <Text
                   modifiers={[
                     font({ size: 12, weight: "medium" }),
-                    foregroundStyle(ink),
+                    foregroundStyle({ type: "hierarchical", style: "primary" }),
                     lineLimit(1),
                   ]}
                 >
@@ -236,13 +230,13 @@ function HorologiaDueWidgetLayout(
         <Image
           systemName="clock.badge.checkmark"
           size={14}
-          color={accent}
+          color={accentColor}
           modifiers={[widgetAccentedRenderingMode("accented")]}
         />
         <Text
           modifiers={[
-            font({ size: 14, weight: "semibold", design: "serif" }),
-            foregroundStyle(ink),
+            font({ size: 14, weight: "semibold" }),
+            foregroundStyle({ type: "hierarchical", style: "primary" }),
             lineLimit(1),
           ]}
         >
@@ -268,15 +262,15 @@ function HorologiaDueWidgetLayout(
           <Text
             modifiers={[
               font({ size: 14, weight: "medium" }),
-              foregroundStyle(sage),
+              foregroundStyle(freshColor),
             ]}
           >
-            Nothing due right now
+            No tasks due
           </Text>
           <Text
             modifiers={[
               font({ size: 12 }),
-              foregroundStyle(muted),
+              foregroundStyle({ type: "hierarchical", style: "secondary" }),
               lineLimit(1),
             ]}
           >
@@ -293,13 +287,13 @@ function HorologiaDueWidgetLayout(
                     item.overdue ? "exclamationmark.circle.fill" : "circle"
                   }
                   size={12}
-                  color={item.overdue ? terracotta : ochre}
+                  color={item.overdue ? overdueColor : todayColor}
                   modifiers={[widgetAccentedRenderingMode("accented")]}
                 />
                 <Text
                   modifiers={[
                     font({ size: 13, weight: "medium" }),
-                    foregroundStyle(ink),
+                    foregroundStyle({ type: "hierarchical", style: "primary" }),
                     lineLimit(1),
                   ]}
                 >
@@ -312,7 +306,11 @@ function HorologiaDueWidgetLayout(
                       size: 11,
                       weight: item.overdue ? "semibold" : "regular",
                     }),
-                    foregroundStyle(item.overdue ? terracotta : muted),
+                    foregroundStyle(
+                      item.overdue
+                        ? overdueColor
+                        : { type: "hierarchical", style: "secondary" },
+                    ),
                     monospacedDigit(),
                     lineLimit(1),
                   ]}
@@ -336,10 +334,24 @@ export const HorologiaDueWidget = createWidget<DueWidgetProps>(
   INITIAL_WIDGET_PROPS,
 );
 
+function nextLocalMidnight(): Date {
+  const d = new Date();
+  d.setHours(24, 0, 5, 0);
+  return d;
+}
+
 export function syncDueWidget(summary: WidgetSummary): void {
+  const props = toDueWidgetProps(summary);
   try {
-    HorologiaDueWidget.updateSnapshot(toDueWidgetProps(summary));
+    HorologiaDueWidget.updateTimeline([
+      { date: new Date(), props },
+      { date: nextLocalMidnight(), props },
+    ]);
   } catch {
-    // Ignore in runtimes where native widget bridge is unavailable.
+    try {
+      HorologiaDueWidget.updateSnapshot(props);
+    } catch {
+      // Ignore in runtimes where native widget bridge is unavailable.
+    }
   }
 }

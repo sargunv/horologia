@@ -1,12 +1,7 @@
 import { Host, HStack, Toggle } from "@expo/ui/swift-ui";
-import {
-  buttonBorderShape,
-  tint,
-  toggleStyle,
-} from "@expo/ui/swift-ui/modifiers";
+import { buttonBorderShape, toggleStyle } from "@expo/ui/swift-ui/modifiers";
 
 import type { Weekday } from "../lib/api";
-import { useHorologiaTheme } from "../lib/theme";
 
 const DAYS: ReadonlyArray<{ key: Weekday; short: string }> = [
   { key: "mon", short: "M" },
@@ -25,9 +20,8 @@ export function WeekdayRow({
   selected: Weekday[];
   onChange: (next: Weekday[]) => void;
 }) {
-  const palette = useHorologiaTheme();
   return (
-    <Host matchContents={{ vertical: true }} colorScheme={palette.scheme}>
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <HStack alignment="center" spacing={6}>
         {DAYS.map(({ key, short }) => {
           const isOn = selected.includes(key);
@@ -46,11 +40,7 @@ export function WeekdayRow({
                   onChange(filtered.length > 0 ? filtered : [key]);
                 }
               }}
-              modifiers={[
-                toggleStyle("button"),
-                buttonBorderShape("circle"),
-                tint(palette.accent),
-              ]}
+              modifiers={[toggleStyle("button"), buttonBorderShape("circle")]}
             />
           );
         })}

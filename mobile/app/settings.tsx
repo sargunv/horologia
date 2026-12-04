@@ -18,7 +18,6 @@ import {
   useAwayPeriods,
   useDeleteAwayPeriod,
   useHousehold,
-  useWidgetSummary,
 } from "../src/lib/queries";
 import { useHorologiaTheme } from "../src/lib/theme";
 import { MATERIAL_ICONS } from "../src/ui/icons";
@@ -32,7 +31,6 @@ export default function SettingsScreen() {
 
   const householdQuery = useHousehold();
   const awayQuery = useAwayPeriods();
-  const widgetQuery = useWidgetSummary();
   const deleteAway = useDeleteAwayPeriod();
 
   const handleSignOut = () => {
@@ -123,32 +121,6 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* Home Screen widget */}
-        <View style={styles.sectionBlock}>
-          <Text style={[styles.sectionHeading, { color: palette.inkMuted }]}>
-            Home Screen widget
-          </Text>
-          <View style={[styles.group, { backgroundColor: palette.surface }]}>
-            <NativeButton
-              label={
-                widgetQuery.isFetching ? "Syncing widget…" : "Refresh widget"
-              }
-              variant="tonal"
-              size="regular"
-              systemImage="arrow.clockwise"
-              disabled={widgetQuery.isFetching}
-              onPress={() => {
-                void widgetQuery.refetch().then(() => {
-                  showToast({ title: "Home Screen widget refreshed" });
-                });
-              }}
-            />
-          </View>
-          <Text style={[styles.footerNote, { color: palette.inkFaint }]}>
-            Updates automatically when you complete tasks or open Horologia.
-          </Text>
-        </View>
-
         {/* Away periods */}
         <View style={styles.sectionBlock}>
           <Text style={[styles.sectionHeading, { color: palette.inkMuted }]}>
@@ -200,7 +172,7 @@ export default function SettingsScreen() {
                     <Ionicons
                       name="trash-outline"
                       size={18}
-                      color={palette.terracotta}
+                      color={palette.overdue}
                     />
                   </Pressable>
                 </View>
@@ -271,11 +243,6 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     flexShrink: 1,
     textAlign: "right",
-  },
-  footerNote: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    paddingHorizontal: 6,
   },
   emptyText: {
     fontSize: 14,

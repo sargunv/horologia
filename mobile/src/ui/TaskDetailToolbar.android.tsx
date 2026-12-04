@@ -11,7 +11,6 @@ import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
 import { MATERIAL_ICONS } from "./icons";
 
 export interface TaskDetailToolbarProps {
@@ -30,7 +29,6 @@ export function TaskDetailToolbar({
   onSnoozeTomorrow,
   onSnoozeNextWeek,
 }: TaskDetailToolbarProps) {
-  const palette = useHorologiaTheme();
   const insets = useSafeAreaInsets();
   const [snoozeOpen, setSnoozeOpen] = useState(false);
 
@@ -39,12 +37,7 @@ export function TaskDetailToolbar({
       pointerEvents="box-none"
       style={[styles.wrap, { bottom: Math.max(insets.bottom, 16) }]}
     >
-      <Host
-        matchContents
-        colorScheme={palette.scheme}
-        seedColor={palette.accent}
-        colorOverrides={composeColorOverrides(palette)}
-      >
+      <Host matchContents>
         <HorizontalFloatingToolbar variant="vibrant">
           <IconButton onClick={onSkip}>
             <Icon

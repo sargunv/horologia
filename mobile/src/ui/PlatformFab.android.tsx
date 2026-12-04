@@ -7,7 +7,6 @@ import {
 } from "@expo/ui/jetpack-compose";
 import { StyleSheet, View } from "react-native";
 
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
 import { MATERIAL_ICONS } from "./icons";
 
 export interface PlatformFabProps {
@@ -21,15 +20,9 @@ export function PlatformFab({
   expanded = true,
   onPress,
 }: PlatformFabProps) {
-  const palette = useHorologiaTheme();
   return (
     <View pointerEvents="box-none" style={styles.wrap}>
-      <Host
-        matchContents
-        colorScheme={palette.scheme}
-        seedColor={palette.accent}
-        colorOverrides={composeColorOverrides(palette)}
-      >
+      <Host matchContents>
         {label ? (
           <ExtendedFloatingActionButton expanded={expanded} onClick={onPress}>
             <ExtendedFloatingActionButton.Icon>

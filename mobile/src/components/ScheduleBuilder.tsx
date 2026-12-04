@@ -112,7 +112,7 @@ export function ScheduleBuilder({
           <Host
             matchContents={{ vertical: true }}
             colorScheme={palette.scheme}
-            seedColor={palette.accent}
+            style={styles.hostStretch}
           >
             <Switch
               label="Set a due date"
@@ -220,8 +220,8 @@ export function ScheduleBuilder({
         </View>
       )}
 
-      {/* Calm tonal Rust-backed schedule preview footer */}
-      <View style={[styles.previewBox, { backgroundColor: palette.rail }]}>
+      {/* Schedule preview footer */}
+      <View style={[styles.previewBox, { backgroundColor: palette.subtle }]}>
         <View style={styles.previewHeader}>
           <Text style={[styles.previewTitle, { color: palette.ink }]}>
             {preview?.summary ?? "Schedule preview"}
@@ -244,6 +244,9 @@ const styles = StyleSheet.create({
   },
   section: {
     gap: 12,
+  },
+  hostStretch: {
+    alignSelf: "stretch",
   },
   previewBox: {
     borderRadius: 12,

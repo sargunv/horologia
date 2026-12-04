@@ -8,7 +8,7 @@ export default function StewardStackLayout() {
   return (
     <Stack
       screenOptions={{
-        headerTintColor: palette.accent,
+        headerTintColor: Platform.OS === "android" ? palette.ink : undefined,
         headerLargeTitle: false,
         headerStyle:
           Platform.OS === "ios"

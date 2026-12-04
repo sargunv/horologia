@@ -2,7 +2,6 @@ import {
   Badge,
   Box,
   Card,
-  Checkbox,
   Column,
   DropdownMenu,
   DropdownMenuItem,
@@ -34,7 +33,7 @@ import {
 import { useState } from "react";
 
 import { formatPlainDate } from "../lib/dates";
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
+import { useHorologiaTheme } from "../lib/theme";
 import { MATERIAL_ICONS } from "./icons";
 import {
   buildTaskSubtitle,
@@ -71,20 +70,15 @@ export function TaskList<T extends string = string>({
   const [menuTaskId, setMenuTaskId] = useState<string | null>(null);
 
   const toneColor = (tone: SectionTone): string => {
-    if (tone === "overdue") return palette.terracotta;
-    if (tone === "today") return palette.ochre;
+    if (tone === "overdue") return palette.overdue;
+    if (tone === "today") return palette.today;
     return palette.inkMuted;
   };
 
   const hasItems = sections.some((s) => s.items.length > 0);
 
   return (
-    <Host
-      style={{ flex: 1 }}
-      colorScheme={palette.scheme}
-      seedColor={palette.accent}
-      colorOverrides={composeColorOverrides(palette)}
-    >
+    <Host style={{ flex: 1 }}>
       <PullToRefreshBox
         isRefreshing={refreshing}
         onRefresh={() => void onRefresh()}
@@ -114,8 +108,8 @@ export function TaskList<T extends string = string>({
           {activeAway && (
             <Card
               colors={{
-                containerColor: palette.ochreSoft,
-                contentColor: palette.ochre,
+                containerColor: palette.todaySoft,
+                contentColor: palette.todaySoftInk,
               }}
               modifiers={[
                 fillMaxWidth(),
@@ -130,11 +124,11 @@ export function TaskList<T extends string = string>({
                 <Icon
                   source={MATERIAL_ICONS.flight}
                   size={20}
-                  tint={palette.ochre}
+                  tint={palette.todaySoftInk}
                 />
                 <Column modifiers={[weight(1)]}>
                   <Text
-                    color={palette.ochre}
+                    color={palette.todaySoftInk}
                     style={{ fontSize: 14, fontWeight: "600" }}
                   >
                     {`Away: ${activeAway.label}`}
@@ -152,10 +146,7 @@ export function TaskList<T extends string = string>({
               contentAlignment="center"
               modifiers={[fillMaxWidth(), padding(0, 48, 0, 48)]}
             >
-              <LoadingIndicator
-                color={palette.accent}
-                modifiers={[size(44, 44)]}
-              />
+              <LoadingIndicator modifiers={[size(44, 44)]} />
             </Box>
           ) : errorMessage ? (
             <Column
@@ -164,7 +155,7 @@ export function TaskList<T extends string = string>({
               modifiers={[fillMaxWidth(), padding(24, 36, 24, 36)]}
             >
               <Text
-                color={palette.terracotta}
+                color={palette.overdue}
                 style={{ fontSize: 17, fontWeight: "600", textAlign: "center" }}
               >
                 Could not reach Horologia
@@ -196,7 +187,7 @@ export function TaskList<T extends string = string>({
                 <Icon
                   source={MATERIAL_ICONS[emptyAndroidIcon]}
                   size={30}
-                  tint={palette.accent}
+                  tint={palette.accentSoftInk}
                 />
               </Box>
               <Text
@@ -238,7 +229,7 @@ export function TaskList<T extends string = string>({
                     </Text>
                     <Spacer modifiers={[weight(1)]} />
                     <Text
-                      color={palette.inkFaint}
+                      color={palette.inkMuted}
                       style={{ fontSize: 13, fontWeight: "500" }}
                     >
                       {String(section.items.length)}
@@ -248,18 +239,26 @@ export function TaskList<T extends string = string>({
                   {section.items.map((item, idx) => {
                     const isFirst = idx === 0;
                     const isLast = idx === section.items.length - 1;
-                    const topR = isFirst ? 18 : 4;
-                    const bottomR = isLast ? 18 : 4;
+                    const topR = isFirst ? 20 : 4;
+                    const bottomR = isLast ? 20 : 4;
                     const subtitle = buildTaskSubtitle(item, areaMap, userMap);
                     const bucket = item.projection.bucket;
+                    const isCompleting = completingId === item.id;
                     const reasonColor =
                       bucket === "overdue"
-                        ? palette.terracotta
+                        ? palette.overdue
                         : bucket === "due_today"
-                          ? palette.ochre
+                          ? palette.today
                           : bucket === "fresh"
-                            ? palette.sage
+                            ? palette.fresh
                             : palette.inkMuted;
+                    const circleTint = isCompleting
+                      ? palette.accent
+                      : bucket === "overdue"
+                        ? palette.overdue
+                        : bucket === "due_today"
+                          ? palette.today
+                          : palette.borderStrong;
 
                     return (
                       <ListItem
@@ -267,7 +266,7 @@ export function TaskList<T extends string = string>({
                         colors={{
                           containerColor: palette.surface,
                           contentColor: palette.ink,
-                          supportingContentColor: palette.inkFaint,
+                          supportingContentColor: palette.inkMuted,
                         }}
                         modifiers={[
                           fillMaxWidth(),
@@ -283,15 +282,23 @@ export function TaskList<T extends string = string>({
                         ]}
                       >
                         <ListItem.LeadingContent>
-                          <Checkbox
-                            value={completingId === item.id}
-                            onCheckedChange={() => onCompleteTask(item)}
-                          />
+                          <IconButton onClick={() => onCompleteTask(item)}>
+                            <Icon
+                              source={
+                                isCompleting
+                                  ? MATERIAL_ICONS.checkCircle
+                                  : MATERIAL_ICONS.radioUnchecked
+                              }
+                              size={24}
+                              tint={circleTint}
+                              contentDescription={`Complete ${item.title}`}
+                            />
+                          </IconButton>
                         </ListItem.LeadingContent>
 
                         <ListItem.HeadlineContent>
                           <Text
-                            color={item.paused ? palette.inkFaint : palette.ink}
+                            color={item.paused ? palette.inkMuted : palette.ink}
                             maxLines={1}
                             overflow="ellipsis"
                             style={{ fontSize: 15, fontWeight: "500" }}
@@ -303,7 +310,7 @@ export function TaskList<T extends string = string>({
                         {subtitle && (
                           <ListItem.SupportingContent>
                             <Text
-                              color={palette.inkFaint}
+                              color={palette.inkMuted}
                               maxLines={1}
                               overflow="ellipsis"
                               style={{ fontSize: 13 }}
@@ -333,11 +340,11 @@ export function TaskList<T extends string = string>({
                             </Text>
                             {item.projection.openOccurrenceCount > 1 && (
                               <Badge
-                                containerColor={palette.terracottaSoft}
-                                contentColor={palette.terracotta}
+                                containerColor={palette.overdueSoft}
+                                contentColor={palette.overdueSoftInk}
                               >
                                 <Text
-                                  color={palette.terracotta}
+                                  color={palette.overdueSoftInk}
                                   style={{ fontSize: 11, fontWeight: "600" }}
                                 >
                                   {`×${item.projection.openOccurrenceCount}`}
@@ -355,7 +362,8 @@ export function TaskList<T extends string = string>({
                                   <Icon
                                     source={MATERIAL_ICONS.moreVert}
                                     size={18}
-                                    tint={palette.inkFaint}
+                                    tint={palette.inkMuted}
+                                    contentDescription={`More actions for ${item.title}`}
                                   />
                                 </IconButton>
                               </DropdownMenu.Trigger>

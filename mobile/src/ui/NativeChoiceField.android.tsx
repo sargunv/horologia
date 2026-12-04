@@ -7,7 +7,7 @@ import {
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
+import { useHorologiaTheme } from "../lib/theme";
 
 export interface ChoiceOption<T extends string> {
   value: T;
@@ -27,12 +27,7 @@ export function NativeChoiceField<T extends string>({
 }) {
   const palette = useHorologiaTheme();
   return (
-    <Host
-      matchContents={{ vertical: true }}
-      colorScheme={palette.scheme}
-      seedColor={palette.accent}
-      colorOverrides={composeColorOverrides(palette)}
-    >
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <Column
         verticalArrangement={{ spacedBy: 6 }}
         modifiers={[fillMaxWidth()]}

@@ -23,7 +23,7 @@ export type { DueWidgetItem, DueWidgetProps } from "./widget-types";
 
 /**
  * Android AppWidget translated to Jetpack Glance by expo-widgets.
- * Uses only Glance-supported modifiers (cornerRadius, padding, size, width/height, background).
+ * Uses standard Material 3 baseline light/dark surface and semantic tones.
  */
 function HorologiaDueWidgetLayout(
   props: DueWidgetProps,
@@ -31,13 +31,13 @@ function HorologiaDueWidgetLayout(
 ) {
   "widget";
   const dark = env.colorScheme === "dark";
-  const bg = dark ? "#171513" : "#faf8f4";
-  const headerSurface = dark ? "#231f1b" : "#f2eee6";
-  const ink = dark ? "#f2ece4" : "#23201c";
-  const muted = dark ? "#b6aa9c" : "#5e564d";
-  const terracotta = dark ? "#df745b" : "#b84a32";
-  const ochre = dark ? "#dda54f" : "#a86f1c";
-  const sage = dark ? "#73ad88" : "#4c7c60";
+  const bg = dark ? "#141218" : "#FEF7FF";
+  const headerSurface = dark ? "#211F26" : "#F3EDF7";
+  const ink = dark ? "#E6E0E9" : "#1D1B20";
+  const muted = dark ? "#CAC4D0" : "#49454F";
+  const overdueColor = dark ? "#F2B8B5" : "#B3261E";
+  const todayColor = dark ? "#EFB8C8" : "#7D5260";
+  const freshColor = dark ? "#CCC2DC" : "#625B71";
 
   const items = Array.isArray(props.items) ? props.items : [];
   const visible = items.slice(0, 4);
@@ -45,7 +45,7 @@ function HorologiaDueWidgetLayout(
   const dueTodayCount = props.dueTodayCount ?? 0;
   const totalDue = overdueCount + dueTodayCount;
   const badgeColor =
-    overdueCount > 0 ? terracotta : totalDue > 0 ? ochre : sage;
+    overdueCount > 0 ? overdueColor : totalDue > 0 ? todayColor : freshColor;
 
   return (
     <Column
@@ -87,11 +87,11 @@ function HorologiaDueWidgetLayout(
       {visible.length === 0 ? (
         <Column modifiers={[padding(4, 2, 4, 0)]}>
           <Text
-            color={sage}
+            color={freshColor}
             maxLines={1}
             style={{ fontSize: 13, fontWeight: "500" }}
           >
-            Nothing due right now
+            No tasks due
           </Text>
           <Spacer modifiers={[height(2)]} />
           <Text color={muted} maxLines={1} style={{ fontSize: 11 }}>
@@ -108,7 +108,7 @@ function HorologiaDueWidgetLayout(
                   modifiers={[
                     size(7, 7),
                     cornerRadius(4),
-                    background(item.overdue ? terracotta : ochre),
+                    background(item.overdue ? overdueColor : todayColor),
                   ]}
                 />
                 <Spacer modifiers={[width(8)]} />
@@ -122,7 +122,7 @@ function HorologiaDueWidgetLayout(
                     {item.title}
                   </Text>
                   <Text
-                    color={item.overdue ? terracotta : muted}
+                    color={item.overdue ? overdueColor : muted}
                     maxLines={1}
                     style={{
                       fontSize: 11,

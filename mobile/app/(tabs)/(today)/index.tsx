@@ -215,7 +215,7 @@ export default function TodayScreen() {
         activeAway={activeAway}
         onPressAway={() => router.push("/settings")}
         emptyTitle="All caught up"
-        emptyDescription="Nothing is due right now. Enjoy the quiet."
+        emptyDescription="No tasks due."
         emptySystemImage="checkmark.circle"
         emptyAndroidIcon="checkCircle"
       />

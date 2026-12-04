@@ -16,7 +16,7 @@ import { StyleSheet } from "react-native";
 
 import type { AgentSessionSummary } from "../lib/api";
 import { formatRelativeTime } from "../lib/dates";
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
+import { useHorologiaTheme } from "../lib/theme";
 
 export interface SessionHistorySheetProps {
   visible: boolean;
@@ -38,16 +38,8 @@ export function SessionHistorySheet({
   if (!visible) return null;
 
   return (
-    <Host
-      style={StyleSheet.absoluteFill}
-      colorScheme={palette.scheme}
-      seedColor={palette.accent}
-      colorOverrides={composeColorOverrides(palette)}
-    >
-      <ModalBottomSheet
-        onDismissRequest={onDismiss}
-        containerColor={palette.canvas}
-      >
+    <Host style={StyleSheet.absoluteFill}>
+      <ModalBottomSheet onDismissRequest={onDismiss}>
         <Column
           verticalArrangement={{ spacedBy: 4 }}
           modifiers={[fillMaxWidth(), padding(16, 4, 16, 24)]}
@@ -61,7 +53,7 @@ export function SessionHistorySheet({
           </Text>
           {sessions.length === 0 ? (
             <Text
-              color={palette.inkFaint}
+              color={palette.inkMuted}
               style={{ fontSize: 14 }}
               modifiers={[padding(4, 12, 4, 12)]}
             >
@@ -89,7 +81,7 @@ export function SessionHistorySheet({
                 >
                   <ListItem.HeadlineContent>
                     <Text
-                      color={active ? palette.accent : palette.ink}
+                      color={active ? palette.accentSoftInk : palette.ink}
                       maxLines={1}
                       style={{
                         fontSize: 15,
@@ -100,7 +92,7 @@ export function SessionHistorySheet({
                     </Text>
                   </ListItem.HeadlineContent>
                   <ListItem.TrailingContent>
-                    <Text color={palette.inkFaint} style={{ fontSize: 12 }}>
+                    <Text color={palette.inkMuted} style={{ fontSize: 12 }}>
                       {formatRelativeTime(s.updatedAt)}
                     </Text>
                   </ListItem.TrailingContent>

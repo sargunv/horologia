@@ -1,7 +1,6 @@
 import { Button, ContentUnavailableView, Host } from "@expo/ui/swift-ui";
-import { buttonStyle, tint } from "@expo/ui/swift-ui/modifiers";
+import { buttonStyle } from "@expo/ui/swift-ui/modifiers";
 
-import { useHorologiaTheme } from "../lib/theme";
 import type { MaterialIconKey, SFSymbolName } from "./icons";
 
 export interface EmptyStateProps {
@@ -20,9 +19,8 @@ export function EmptyState({
   actionLabel,
   onAction,
 }: EmptyStateProps) {
-  const palette = useHorologiaTheme();
   return (
-    <Host style={{ flex: 1 }} colorScheme={palette.scheme}>
+    <Host style={{ flex: 1 }}>
       <ContentUnavailableView
         title={title}
         systemImage={systemImage}
@@ -32,10 +30,7 @@ export function EmptyState({
             <Button
               label={actionLabel}
               onPress={onAction}
-              modifiers={[
-                buttonStyle("borderedProminent"),
-                tint(palette.accent),
-              ]}
+              modifiers={[buttonStyle("borderedProminent")]}
             />
           ) : undefined
         }

@@ -64,28 +64,20 @@ export function UndoToastProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ showToast }), [showToast]);
 
-  // Material 3 Snackbar uses inverseSurface/inverseOnSurface; iOS uses a floating capsule.
+  // Material 3 Snackbar uses inverseSurface/inverseOnSurface/inversePrimary; iOS uses a floating capsule.
   const isAndroid = Platform.OS === "android";
   const isError = toast?.tone === "error";
   const bg = isError
-    ? palette.terracottaSoft
+    ? palette.overdueSoft
     : isAndroid
-      ? palette.scheme === "dark"
-        ? "#ebe5da"
-        : "#2b2723"
+      ? palette.inverseSurface
       : palette.surface;
   const fg = isError
-    ? palette.terracotta
+    ? palette.overdueSoftInk
     : isAndroid
-      ? palette.scheme === "dark"
-        ? "#171513"
-        : "#faf8f4"
+      ? palette.inverseOnSurface
       : palette.ink;
-  const undoColor = isAndroid
-    ? palette.scheme === "dark"
-      ? "#2d5a47"
-      : "#95d3b4"
-    : palette.accent;
+  const undoColor = isAndroid ? palette.inversePrimary : palette.accent;
 
   const bottomOffset = Math.max(insets.bottom, 12) + (isAndroid ? 84 : 68);
 

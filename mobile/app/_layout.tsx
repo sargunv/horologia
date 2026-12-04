@@ -1,12 +1,17 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { useEffect, useState } from "react";
+import { AppState, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { SignInScreen } from "../src/components/SignInScreen";
 import { UndoToastProvider } from "../src/components/UndoToast";
+import { queryKeys } from "../src/lib/api";
 import { AuthProvider, useAuth } from "../src/lib/auth";
 import { useWidgetSummary } from "../src/lib/queries";
 import { useHorologiaTheme } from "../src/lib/theme";
@@ -18,10 +23,23 @@ export const unstable_settings = {
 
 function AuthenticatedShell() {
   const palette = useHorologiaTheme();
+  const queryClient = useQueryClient();
   const { hydrating, token } = useAuth();
 
   // Keep native Home Screen widgets synchronized whenever signed in.
   useWidgetSummary(Boolean(token));
+
+  // Refresh tasks and Home Screen widgets automatically whenever the app returns to foreground.
+  useEffect(() => {
+    if (!token) return;
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.widget });
+      }
+    });
+    return () => sub.remove();
+  }, [queryClient, token]);
 
   if (hydrating) {
     return (
@@ -38,7 +56,7 @@ function AuthenticatedShell() {
   return (
     <Stack
       screenOptions={{
-        headerTintColor: palette.accent,
+        headerTintColor: Platform.OS === "android" ? palette.ink : undefined,
         headerStyle:
           Platform.OS === "ios"
             ? undefined

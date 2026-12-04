@@ -8,7 +8,7 @@ import {
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
+import { useHorologiaTheme } from "../lib/theme";
 import type { SFSymbolName } from "./icons";
 
 export type NativeButtonVariant =
@@ -35,12 +35,7 @@ export function NativeButton({
 }: NativeButtonProps) {
   const palette = useHorologiaTheme();
   return (
-    <Host
-      matchContents={{ vertical: true }}
-      colorScheme={palette.scheme}
-      seedColor={palette.accent}
-      colorOverrides={composeColorOverrides(palette)}
-    >
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       {variant === "filled" ? (
         <Button
           enabled={!disabled}
@@ -70,8 +65,8 @@ export function NativeButton({
           enabled={!disabled}
           onClick={onPress}
           colors={{
-            containerColor: palette.terracottaSoft,
-            contentColor: palette.terracotta,
+            containerColor: palette.overdueSoft,
+            contentColor: palette.overdueSoftInk,
           }}
           modifiers={[fillMaxWidth()]}
         >

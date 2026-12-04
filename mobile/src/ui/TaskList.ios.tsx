@@ -15,7 +15,6 @@ import {
   VStack,
 } from "@expo/ui/swift-ui";
 import {
-  background,
   badge,
   buttonStyle,
   contentShape,
@@ -29,7 +28,6 @@ import {
   monospacedDigit,
   pickerStyle,
   refreshable,
-  scrollContentBackground,
   shapes,
   tag,
   tint,
@@ -44,6 +42,9 @@ import {
 } from "./TaskList.types";
 
 export type { TaskListProps, TaskListSection } from "./TaskList.types";
+
+const PRIMARY_STYLE = { type: "hierarchical", style: "primary" } as const;
+const SECONDARY_STYLE = { type: "hierarchical", style: "secondary" } as const;
 
 export function TaskList<T extends string = string>({
   sections,
@@ -69,25 +70,17 @@ export function TaskList<T extends string = string>({
 }: TaskListProps<T>) {
   const palette = useHorologiaTheme();
 
-  const toneColor = (tone: SectionTone): string => {
-    if (tone === "overdue") return palette.terracotta;
-    if (tone === "today") return palette.ochre;
-    return palette.inkMuted;
+  const toneStyle = (tone: SectionTone) => {
+    if (tone === "overdue") return palette.overdue;
+    if (tone === "today") return palette.today;
+    return SECONDARY_STYLE;
   };
 
   const hasItems = sections.some((s) => s.items.length > 0);
 
   return (
-    <Host style={{ flex: 1 }} colorScheme={palette.scheme}>
-      <List
-        modifiers={[
-          listStyle("insetGrouped"),
-          scrollContentBackground("hidden"),
-          background(palette.canvas),
-          refreshable(onRefresh),
-          tint(palette.accent),
-        ]}
-      >
+    <Host style={{ flex: 1 }}>
+      <List modifiers={[listStyle("insetGrouped"), refreshable(onRefresh)]}>
         {filter && (
           <Section>
             <Picker<T>
@@ -95,8 +88,7 @@ export function TaskList<T extends string = string>({
               onSelectionChange={filter.onChange}
               modifiers={[
                 pickerStyle("segmented"),
-                tint(palette.accent),
-                listRowBackground(palette.canvas),
+                listRowBackground("clear"),
                 listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
               ]}
             >
@@ -111,24 +103,18 @@ export function TaskList<T extends string = string>({
 
         {activeAway && (
           <Section>
-            <Button
-              onPress={onPressAway}
-              modifiers={[
-                buttonStyle("plain"),
-                listRowBackground(palette.ochreSoft),
-              ]}
-            >
+            <Button onPress={onPressAway} modifiers={[buttonStyle("plain")]}>
               <HStack
                 alignment="center"
                 spacing={10}
                 modifiers={[contentShape(shapes.rectangle())]}
               >
-                <Image systemName="airplane" size={16} color={palette.ochre} />
+                <Image systemName="airplane" size={16} color={palette.today} />
                 <VStack alignment="leading" spacing={2}>
                   <Text
                     modifiers={[
                       font({ textStyle: "subheadline", weight: "semibold" }),
-                      foregroundStyle(palette.ochre),
+                      foregroundStyle(palette.today),
                     ]}
                   >
                     {`Away: ${activeAway.label}`}
@@ -136,7 +122,7 @@ export function TaskList<T extends string = string>({
                   <Text
                     modifiers={[
                       font({ textStyle: "caption" }),
-                      foregroundStyle(palette.inkMuted),
+                      foregroundStyle(SECONDARY_STYLE),
                     ]}
                   >
                     {`${formatPlainDate(activeAway.startDate)} – ${formatPlainDate(activeAway.endDate)}`}
@@ -146,7 +132,7 @@ export function TaskList<T extends string = string>({
                 <Image
                   systemName="chevron.right"
                   size={12}
-                  color={palette.ochre}
+                  modifiers={[foregroundStyle(SECONDARY_STYLE)]}
                 />
               </HStack>
             </Button>
@@ -158,7 +144,7 @@ export function TaskList<T extends string = string>({
             <HStack
               alignment="center"
               spacing={10}
-              modifiers={[listRowBackground(palette.canvas)]}
+              modifiers={[listRowBackground("clear")]}
             >
               <Spacer />
               <ProgressView />
@@ -171,12 +157,12 @@ export function TaskList<T extends string = string>({
               title="Could not reach Horologia"
               systemImage="wifi.exclamationmark"
               description={errorMessage}
-              modifiers={[listRowBackground(palette.canvas)]}
+              modifiers={[listRowBackground("clear")]}
               actions={
                 <Button
                   label="Try again"
                   onPress={() => void onRefresh()}
-                  modifiers={[buttonStyle("bordered"), tint(palette.accent)]}
+                  modifiers={[buttonStyle("bordered")]}
                 />
               }
             />
@@ -187,16 +173,13 @@ export function TaskList<T extends string = string>({
               title={emptyTitle}
               systemImage={emptySystemImage}
               description={emptyDescription}
-              modifiers={[listRowBackground(palette.canvas)]}
+              modifiers={[listRowBackground("clear")]}
               actions={
                 emptyActionLabel && onEmptyAction ? (
                   <Button
                     label={emptyActionLabel}
                     onPress={onEmptyAction}
-                    modifiers={[
-                      buttonStyle("borderedProminent"),
-                      tint(palette.accent),
-                    ]}
+                    modifiers={[buttonStyle("borderedProminent")]}
                   />
                 ) : undefined
               }
@@ -213,7 +196,7 @@ export function TaskList<T extends string = string>({
                     <Text
                       modifiers={[
                         font({ textStyle: "subheadline", weight: "semibold" }),
-                        foregroundStyle(toneColor(section.tone)),
+                        foregroundStyle(toneStyle(section.tone)),
                       ]}
                     >
                       {section.title}
@@ -222,7 +205,7 @@ export function TaskList<T extends string = string>({
                     <Text
                       modifiers={[
                         font({ textStyle: "caption", weight: "medium" }),
-                        foregroundStyle(palette.inkFaint),
+                        foregroundStyle(SECONDARY_STYLE),
                         monospacedDigit(),
                       ]}
                     >
@@ -235,20 +218,21 @@ export function TaskList<T extends string = string>({
                   const isCompleting = completingId === item.id;
                   const subtitle = buildTaskSubtitle(item, areaMap, userMap);
                   const bucket = item.projection.bucket;
-                  const reasonColor =
+                  const reasonStyle =
                     bucket === "overdue"
-                      ? palette.terracotta
+                      ? palette.overdue
                       : bucket === "due_today"
-                        ? palette.ochre
+                        ? palette.today
                         : bucket === "fresh"
-                          ? palette.sage
-                          : palette.inkMuted;
-                  const circleColor =
-                    bucket === "overdue"
-                      ? palette.terracotta
+                          ? palette.fresh
+                          : SECONDARY_STYLE;
+                  const circleColor = isCompleting
+                    ? palette.fresh
+                    : bucket === "overdue"
+                      ? palette.overdue
                       : bucket === "due_today"
-                        ? palette.ochre
-                        : palette.borderStrong;
+                        ? palette.today
+                        : palette.mutedTone;
 
                   const rowContent = (
                     <HStack alignment="center" spacing={8}>
@@ -265,7 +249,7 @@ export function TaskList<T extends string = string>({
                             isCompleting ? "checkmark.circle.fill" : "circle"
                           }
                           size={22}
-                          color={isCompleting ? palette.accent : circleColor}
+                          color={circleColor}
                         />
                       </Button>
 
@@ -286,7 +270,7 @@ export function TaskList<T extends string = string>({
                               modifiers={[
                                 font({ textStyle: "body", weight: "medium" }),
                                 foregroundStyle(
-                                  item.paused ? palette.inkFaint : palette.ink,
+                                  item.paused ? SECONDARY_STYLE : PRIMARY_STYLE,
                                 ),
                                 lineLimit(1),
                               ]}
@@ -297,7 +281,7 @@ export function TaskList<T extends string = string>({
                               <Text
                                 modifiers={[
                                   font({ textStyle: "footnote" }),
-                                  foregroundStyle(palette.inkFaint),
+                                  foregroundStyle(SECONDARY_STYLE),
                                   lineLimit(1),
                                 ]}
                               >
@@ -315,7 +299,7 @@ export function TaskList<T extends string = string>({
                                     ? "semibold"
                                     : "regular",
                               }),
-                              foregroundStyle(reasonColor),
+                              foregroundStyle(reasonStyle),
                               monospacedDigit(),
                               lineLimit(1),
                             ]}
@@ -330,12 +314,11 @@ export function TaskList<T extends string = string>({
                   return (
                     <SwipeActions
                       key={item.id}
-                      modifiers={[
-                        listRowBackground(palette.surface),
-                        ...(item.projection.openOccurrenceCount > 1
+                      modifiers={
+                        item.projection.openOccurrenceCount > 1
                           ? [badge(`×${item.projection.openOccurrenceCount}`)]
-                          : []),
-                      ]}
+                          : undefined
+                      }
                     >
                       <ContextMenu>
                         <ContextMenu.Trigger>{rowContent}</ContextMenu.Trigger>
@@ -368,7 +351,7 @@ export function TaskList<T extends string = string>({
                           label="Done"
                           systemImage="checkmark.circle.fill"
                           onPress={() => onCompleteTask(item)}
-                          modifiers={[tint(palette.sage)]}
+                          modifiers={[tint(palette.fresh)]}
                         />
                       </SwipeActions.Actions>
 
@@ -380,13 +363,13 @@ export function TaskList<T extends string = string>({
                           label="Skip"
                           systemImage="forward.end"
                           onPress={() => onSkipTask(item)}
-                          modifiers={[tint(palette.stone)]}
+                          modifiers={[tint(palette.mutedTone)]}
                         />
                         <Button
                           label="Tomorrow"
                           systemImage="clock"
                           onPress={() => onSnoozeTomorrow(item)}
-                          modifiers={[tint(palette.ochre)]}
+                          modifiers={[tint(palette.today)]}
                         />
                       </SwipeActions.Actions>
                     </SwipeActions>

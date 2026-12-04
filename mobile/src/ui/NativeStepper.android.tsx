@@ -6,9 +6,14 @@ import {
   Spacer,
   Text,
 } from "@expo/ui/jetpack-compose";
-import { fillMaxWidth, weight } from "@expo/ui/jetpack-compose/modifiers";
+import {
+  fillMaxWidth,
+  padding,
+  size,
+  weight,
+} from "@expo/ui/jetpack-compose/modifiers";
 
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
+import { useHorologiaTheme } from "../lib/theme";
 import { MATERIAL_ICONS } from "./icons";
 
 export interface NativeStepperProps {
@@ -28,16 +33,11 @@ export function NativeStepper({
 }: NativeStepperProps) {
   const palette = useHorologiaTheme();
   return (
-    <Host
-      matchContents={{ vertical: true }}
-      colorScheme={palette.scheme}
-      seedColor={palette.accent}
-      colorOverrides={composeColorOverrides(palette)}
-    >
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <Row
         verticalAlignment="center"
-        horizontalArrangement={{ spacedBy: 10 }}
-        modifiers={[fillMaxWidth()]}
+        horizontalArrangement={{ spacedBy: 8 }}
+        modifiers={[fillMaxWidth(), padding(0, 4, 0, 4)]}
       >
         <Text color={palette.ink} style={{ fontSize: 15, fontWeight: "500" }}>
           {label}
@@ -46,8 +46,13 @@ export function NativeStepper({
         <FilledTonalIconButton
           enabled={value > min}
           onClick={() => onChange(Math.max(min, value - 1))}
+          modifiers={[size(40, 40)]}
         >
-          <Icon source={MATERIAL_ICONS.remove} size={18} />
+          <Icon
+            source={MATERIAL_ICONS.remove}
+            size={18}
+            contentDescription="Decrease"
+          />
         </FilledTonalIconButton>
         <Text
           color={palette.ink}
@@ -58,8 +63,13 @@ export function NativeStepper({
         <FilledTonalIconButton
           enabled={value < max}
           onClick={() => onChange(Math.min(max, value + 1))}
+          modifiers={[size(40, 40)]}
         >
-          <Icon source={MATERIAL_ICONS.add} size={18} />
+          <Icon
+            source={MATERIAL_ICONS.add}
+            size={18}
+            contentDescription="Increase"
+          />
         </FilledTonalIconButton>
       </Row>
     </Host>

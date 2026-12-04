@@ -15,7 +15,7 @@ import {
 import { useState } from "react";
 
 import { formatPlainDate, formatUtcDateToPlain } from "../lib/dates";
-import { composeColorOverrides, useHorologiaTheme } from "../lib/theme";
+import { useHorologiaTheme } from "../lib/theme";
 import { MATERIAL_ICONS } from "./icons";
 
 export interface NativeDateFieldProps {
@@ -34,12 +34,7 @@ export function NativeDateField({
   const [open, setOpen] = useState(false);
 
   return (
-    <Host
-      matchContents={{ vertical: true }}
-      colorScheme={palette.scheme}
-      seedColor={palette.accent}
-      colorOverrides={composeColorOverrides(palette)}
-    >
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <ListItem
         colors={{ containerColor: palette.subtle }}
         modifiers={[
@@ -94,12 +89,7 @@ export function NativeDateRangeField({
   const [open, setOpen] = useState(false);
 
   return (
-    <Host
-      matchContents={{ vertical: true }}
-      colorScheme={palette.scheme}
-      seedColor={palette.accent}
-      colorOverrides={composeColorOverrides(palette)}
-    >
+    <Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }}>
       <ListItem
         colors={{ containerColor: palette.subtle }}
         modifiers={[

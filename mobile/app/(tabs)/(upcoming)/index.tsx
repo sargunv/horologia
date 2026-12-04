@@ -211,7 +211,7 @@ export default function UpcomingScreen() {
         }
         emptyDescription={
           mode === "scheduled"
-            ? "Add a recurring or dated task to see your upcoming rhythm."
+            ? "Tasks with a schedule appear here."
             : "Unscheduled, seasonal, and paused tasks appear here."
         }
         emptySystemImage="calendar"
