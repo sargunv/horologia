@@ -51,8 +51,13 @@ def format_cmd_for_log(cmd: list[str]) -> str:
 def run(
     cmd: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None
 ) -> None:
-    print(f"+ {format_cmd_for_log(cmd)}", flush=True)
-    subprocess.run(cmd, cwd=cwd, env=env, check=True)
+    redacted = format_cmd_for_log(cmd)
+    print(f"+ {redacted}", flush=True)
+    result = subprocess.run(cmd, cwd=cwd, env=env, check=False)
+    if result.returncode != 0:
+        raise SystemExit(
+            f"Command failed (exit {result.returncode}): {redacted}"
+        )
 
 
 def capture(cmd: list[str], *, cwd: Path = ROOT) -> str:
