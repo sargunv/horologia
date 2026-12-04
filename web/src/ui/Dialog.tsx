@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { Dialog as RadixDialog } from "radix-ui";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { cn } from "./cn";
 
@@ -15,9 +15,35 @@ const SIZE_CLASS = {
 } as const;
 
 /**
+ * Tracks the visual viewport when a virtual keyboard shrinks it without
+ * resizing the layout viewport (e.g. iOS Safari or older mobile browsers).
+ */
+function useVisualViewportBox(): { top: number; height: number } | null {
+  const [box, setBox] = useState<{ top: number; height: number } | null>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const sync = () => {
+      const keyboardOpen = window.innerHeight - vv.height > 80;
+      setBox(keyboardOpen ? { top: vv.offsetTop, height: vv.height } : null);
+    };
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return () => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+    };
+  }, []);
+  return box;
+}
+
+/**
  * A centred modal. Centring comes from a flex wrapper rather than
  * translate utilities, and the panel animates only opacity and scale, so
  * nothing can fight over `transform` and flash the panel off-centre.
+ * Respects both `interactive-widget=resizes-content` and `visualViewport`
+ * so the header, scrollable body, and footer stay above soft keyboards.
  */
 export function DialogContent({
   title,
@@ -34,13 +60,19 @@ export function DialogContent({
   className?: string;
   footer?: ReactNode;
 }) {
+  const vv = useVisualViewportBox();
   return (
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="animate-overlay-in fixed inset-0 z-40 bg-black/30" />
-      <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div
+        style={
+          vv ? { top: vv.top, height: vv.height, bottom: "auto" } : undefined
+        }
+        className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
+      >
         <RadixDialog.Content
           className={cn(
-            "animate-dialog-in pointer-events-auto flex max-h-[min(90dvh,720px)] w-full flex-col overflow-hidden rounded-lg border border-border-strong bg-surface shadow-[var(--shadow-pop)] focus:outline-none",
+            "animate-dialog-in pointer-events-auto flex max-h-[min(100%,720px)] w-full flex-col overflow-hidden rounded-lg border border-border-strong bg-surface shadow-[var(--shadow-pop)] focus:outline-none",
             SIZE_CLASS[size],
             className,
           )}

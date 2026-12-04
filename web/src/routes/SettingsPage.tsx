@@ -488,7 +488,8 @@ function ColorPicker({
 function MembersSection() {
   const queryClient = useQueryClient();
   const fail = useFailToast();
-  const currentUserId = useAuthStatus().data?.user?.id;
+  const auth = useAuthStatus().data;
+  const currentUserId = auth?.user?.id;
   const users = useUsers().data ?? [];
   const [editing, setEditing] = useState<User | "new" | null>(null);
 
@@ -502,12 +503,12 @@ function MembersSection() {
     onError: fail("Could not remove member"),
   });
 
+  const description = auth?.oidcEnabled
+    ? `Anyone authorized in ${auth.oidcLabel} joins automatically on first sign-in. You can also pre-add someone here before they log in.`
+    : "Anyone can pitch in on any task. Disabled members keep their history but can't sign in.";
+
   return (
-    <Section
-      id="members"
-      title="Members"
-      description="Anyone can pitch in on any task. Disabled members keep their history but can't sign in."
-    >
+    <Section id="members" title="Members" description={description}>
       <ul className="divide-y divide-border border-y border-border">
         {users.map((user) => {
           const isMe = user.id === currentUserId;
@@ -580,6 +581,7 @@ function MembersSection() {
         <MemberDialog
           user={editing === "new" ? null : editing}
           isMe={editing !== "new" && editing.id === currentUserId}
+          passwordAuthEnabled={auth?.passwordAuthEnabled ?? true}
           onClose={() => setEditing(null)}
         />
       )}
@@ -590,10 +592,12 @@ function MembersSection() {
 function MemberDialog({
   user,
   isMe,
+  passwordAuthEnabled,
   onClose,
 }: {
   user: User | null;
   isMe: boolean;
+  passwordAuthEnabled: boolean;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -721,23 +725,25 @@ function MemberDialog({
               onChange={(e) => setEmail(e.target.value)}
             />
           </Field>
-          <Field
-            label={user ? "New password" : "Password"}
-            htmlFor="m-password"
-            hint={
-              user
-                ? "Leave blank to keep the current password."
-                : "Optional when signing in through SSO."
-            }
-          >
-            <Input
-              id="m-password"
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </Field>
+          {passwordAuthEnabled && (
+            <Field
+              label={user ? "New password" : "Password"}
+              htmlFor="m-password"
+              hint={
+                user
+                  ? "Leave blank to keep the current password."
+                  : "Optional when signing in through SSO."
+              }
+            >
+              <Input
+                id="m-password"
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </Field>
+          )}
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-ink-muted">Colour</span>
             <ColorPicker value={color} onChange={setColor} />
