@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Clock, KeyRound, Moon, Sun, Monitor } from "lucide-react";
+import { ArrowRight, KeyRound, Moon, Sun, Monitor } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
 import {
@@ -14,6 +14,7 @@ import { useTheme } from "../lib/theme";
 import { Button } from "../ui/Button";
 import { Field, Input } from "../ui/Input";
 import { Select } from "../ui/Select";
+import { BrandMark } from "./BrandMark";
 
 export function AuthGate({ status }: { status: AuthStatus }) {
   const { preference, cycleTheme } = useTheme();
@@ -21,13 +22,11 @@ export function AuthGate({ status }: { status: AuthStatus }) {
     preference === "dark" ? Moon : preference === "light" ? Sun : Monitor;
 
   return (
-    <div className="paper-grain flex min-h-dvh flex-col justify-between px-4 py-8 sm:px-6">
+    <div className="flex min-h-dvh flex-col justify-between px-4 py-6 sm:px-6">
       <div className="mx-auto flex w-full max-w-md items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent text-accent-ink">
-            <Clock className="h-4 w-4" />
-          </span>
-          <span className="font-display text-lg font-medium tracking-tight text-ink">
+        <div className="flex items-center gap-2">
+          <BrandMark />
+          <span className="font-display text-[15px] font-medium tracking-tight text-ink">
             Horologia
           </span>
         </div>
@@ -35,7 +34,7 @@ export function AuthGate({ status }: { status: AuthStatus }) {
           type="button"
           onClick={cycleTheme}
           title={`Theme: ${preference}`}
-          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink"
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink"
         >
           <ThemeIcon className="h-3.5 w-3.5" />
           <span className="capitalize">{preference}</span>
@@ -43,7 +42,7 @@ export function AuthGate({ status }: { status: AuthStatus }) {
       </div>
 
       <main className="mx-auto my-8 w-full max-w-md">
-        <div className="rounded-2xl border border-border-strong bg-surface p-6 shadow-[var(--shadow-md)] sm:p-8">
+        <div className="rounded-lg border border-border bg-surface p-6 sm:p-7">
           {status.setupRequired ? (
             <SetupForm />
           ) : (
@@ -113,9 +112,7 @@ function SetupForm() {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-medium tracking-tight text-ink">
-        Welcome home
-      </h1>
+      <h1 className="text-lg font-semibold text-ink">Welcome home</h1>
       <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">
         Set up your household timezone and create the first member account. You
         can invite others from settings anytime.
@@ -201,7 +198,7 @@ function SetupForm() {
         {setupMutation.error && (
           <p
             role="alert"
-            className="rounded-xl border border-terracotta/30 bg-terracotta-soft px-3 py-2 text-xs text-terracotta"
+            className="rounded-md border border-terracotta/30 bg-terracotta-soft px-3 py-2 text-xs text-terracotta"
           >
             {getErrorMessage(setupMutation.error)}
           </p>
@@ -210,9 +207,9 @@ function SetupForm() {
         <Button
           type="submit"
           variant="primary"
-          size="lg"
+          size="md"
           disabled={setupMutation.isPending}
-          className="mt-1 w-full"
+          className="mt-1 h-9 w-full"
         >
           {setupMutation.isPending ? "Creating household…" : "Create household"}
           <ArrowRight className="h-4 w-4" />
@@ -264,9 +261,7 @@ function SignInForm({
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-medium tracking-tight text-ink">
-        Sign in to Horologia
-      </h1>
+      <h1 className="text-lg font-semibold text-ink">Sign in to Horologia</h1>
       <p className="mt-1.5 text-sm text-ink-muted">
         Pick up where your household left off.
       </p>
@@ -275,7 +270,7 @@ function SignInForm({
         <div className="mt-6">
           <a
             href="/api/v1/auth/oidc/login"
-            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border-strong bg-accent px-4 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
+            className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-transparent bg-accent px-4 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
           >
             <KeyRound className="h-4 w-4" />
             Sign in with {oidcLabel || "SSO"}
@@ -315,7 +310,7 @@ function SignInForm({
           {loginMutation.error && (
             <p
               role="alert"
-              className="rounded-xl border border-terracotta/30 bg-terracotta-soft px-3 py-2 text-xs text-terracotta"
+              className="rounded-md border border-terracotta/30 bg-terracotta-soft px-3 py-2 text-xs text-terracotta"
             >
               {getErrorMessage(loginMutation.error)}
             </p>
@@ -324,9 +319,9 @@ function SignInForm({
           <Button
             type="submit"
             variant="primary"
-            size="lg"
+            size="md"
             disabled={loginMutation.isPending}
-            className="mt-1 w-full"
+            className="mt-1 h-9 w-full"
           >
             {loginMutation.isPending ? "Signing in…" : "Sign in"}
           </Button>

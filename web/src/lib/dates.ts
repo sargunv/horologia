@@ -151,14 +151,6 @@ export function formatRelativeTime(iso: string): string {
   return formatTimestamp(iso);
 }
 
-export function formatTodayHeading(): string {
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  }).format(new Date());
-}
-
 /**
  * Compute RFC3339 timestamps for quick Snooze presets:
  * - Tonight (19:00 local, or +3h if already past 18:00)
@@ -244,4 +236,74 @@ export function isAwayPeriodUpcoming(
   today = todayPlainDate(),
 ): boolean {
   return period.startDate > today;
+}
+
+function parsePlainDate(plainDate: string): Date | null {
+  const parts = plainDate.slice(0, 10).split("-");
+  if (parts.length !== 3) return null;
+  const date = new Date(
+    Number(parts[0]),
+    Number(parts[1]) - 1,
+    Number(parts[2]),
+  );
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Whole calendar days from `from` to `to` (display only, not scheduling). */
+export function calendarDaysBetween(from: string, to: string): number {
+  const a = parsePlainDate(from);
+  const b = parsePlainDate(to);
+  if (!a || !b) return 0;
+  return Math.round((b.getTime() - a.getTime()) / 86_400_000);
+}
+
+/**
+ * Terse label for a due date relative to today: "3d late", "Today",
+ * "Tomorrow", "Fri", "Dec 12".
+ */
+export function terseDueLabel(
+  plainDate: string,
+  today = todayPlainDate(),
+): string {
+  const diff = calendarDaysBetween(today, plainDate);
+  if (diff < 0) return `${-diff}d late`;
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Tomorrow";
+  const date = parsePlainDate(plainDate);
+  if (!date) return plainDate;
+  if (diff < 7) {
+    return new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(
+      date,
+    );
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+  }).format(date);
+}
+
+export type DayGroup = { key: string; label: string; order: number };
+
+/**
+ * Chronological grouping for Upcoming: Overdue, Today, Tomorrow, then each
+ * day this week by name, then Next week and Later.
+ */
+export function dayGroupFor(
+  plainDate: string | null,
+  today = todayPlainDate(),
+): DayGroup {
+  if (!plainDate) return { key: "later", label: "Later", order: 99_999 };
+  const diff = calendarDaysBetween(today, plainDate);
+  if (diff < 0) return { key: "overdue", label: "Overdue", order: -1 };
+  if (diff === 0) return { key: "today", label: "Today", order: 0 };
+  if (diff === 1) return { key: "tomorrow", label: "Tomorrow", order: 1 };
+  if (diff < 7) {
+    return {
+      key: plainDate.slice(0, 10),
+      label: formatPlainDate(plainDate.slice(0, 10)),
+      order: diff,
+    };
+  }
+  if (diff < 14) return { key: "next-week", label: "Next week", order: 7 };
+  return { key: "later", label: "Later", order: 99_999 };
 }

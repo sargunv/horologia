@@ -6,10 +6,13 @@ import {
 import { Suspense, lazy } from "react";
 
 import { AppShell } from "./components/AppShell";
+import { AnytimePage } from "./routes/AnytimePage";
+import { AreaPage } from "./routes/AreaPage";
 import { AreasPage } from "./routes/AreasPage";
-import { FocusPage } from "./routes/FocusPage";
 import { HistoryPage } from "./routes/HistoryPage";
 import { SettingsPage } from "./routes/SettingsPage";
+import { TodayPage } from "./routes/TodayPage";
+import { UpcomingPage } from "./routes/UpcomingPage";
 
 const LazyRulesPage = lazy(() =>
   import("./routes/RulesPage").then((mod) => ({ default: mod.RulesPage })),
@@ -19,9 +22,8 @@ function RulesRouteComponent() {
   return (
     <Suspense
       fallback={
-        <div className="mx-auto w-full max-w-6xl px-4 py-9 sm:px-8">
-          <div className="h-10 w-44 animate-pulse rounded-xl bg-surface/70" />
-          <div className="mt-6 h-80 animate-pulse rounded-2xl bg-surface/70" />
+        <div className="flex h-12 items-center border-b border-border px-4 text-[13px] text-ink-faint">
+          Loading rules…
         </div>
       }
     >
@@ -30,36 +32,57 @@ function RulesRouteComponent() {
   );
 }
 
-interface FocusSearch {
-  area?: string;
+/** `?task=<id>` opens the inspector beside any list; `edit=schedule` opens its schedule editor. */
+export interface AppSearch {
+  task?: string;
+  edit?: "schedule";
 }
 
 const rootRoute = createRootRoute({
+  validateSearch: (search: Record<string, unknown>): AppSearch => ({
+    task:
+      typeof search["task"] === "string" && search["task"].length > 0
+        ? search["task"]
+        : undefined,
+    edit: search["edit"] === "schedule" ? "schedule" : undefined,
+  }),
   component: AppShell,
 });
 
-const focusRoute = createRoute({
+const todayRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  validateSearch: (search: Record<string, unknown>): FocusSearch => ({
-    area:
-      typeof search["area"] === "string" && search["area"].length > 0
-        ? search["area"]
-        : undefined,
-  }),
-  component: FocusRouteComponent,
+  component: TodayPage,
 });
 
-function FocusRouteComponent() {
-  const { area } = focusRoute.useSearch();
-  return <FocusPage initialAreaId={area} />;
-}
+const upcomingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/upcoming",
+  component: UpcomingPage,
+});
+
+const anytimeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/anytime",
+  component: AnytimePage,
+});
 
 const areasRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/areas",
   component: AreasPage,
 });
+
+export const areaRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/areas/$areaId",
+  component: AreaRouteComponent,
+});
+
+function AreaRouteComponent() {
+  const { areaId } = areaRoute.useParams();
+  return <AreaPage key={areaId} areaId={areaId} />;
+}
 
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -80,8 +103,11 @@ const settingsRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  focusRoute,
+  todayRoute,
+  upcomingRoute,
+  anytimeRoute,
   areasRoute,
+  areaRoute,
   historyRoute,
   rulesRoute,
   settingsRoute,

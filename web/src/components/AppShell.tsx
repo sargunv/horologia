@@ -1,99 +1,552 @@
-import { useQuery } from "@tanstack/react-query";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
-  CheckCircle2,
-  Clock,
+  Link,
+  Outlet,
+  useRouterState,
+  useSearch,
+} from "@tanstack/react-router";
+import {
+  CalendarRange,
   Code2,
   History,
+  Inbox,
   LayoutGrid,
   Monitor,
   Moon,
+  MoreHorizontal,
   Palmtree,
+  Plus,
   Settings,
   Sun,
+  SunMedium,
+  type LucideIcon,
 } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 
-import { api, queryKeys, unwrapData } from "../lib/api";
+import type { AreaSummary } from "../lib/api";
 import { formatPlainDate, isAwayPeriodActive } from "../lib/dates";
+import {
+  useAreas,
+  useAuthStatus,
+  useAwayPeriods,
+  useHousehold,
+  useTasks,
+} from "../lib/queries";
 import { useTheme } from "../lib/theme";
+import { useMediaQuery } from "../lib/useMediaQuery";
+import { useInspector } from "../lib/view";
+import { Button } from "../ui/Button";
+import { cn } from "../ui/cn";
+import { Dialog, DrawerContent } from "../ui/Dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../ui/DropdownMenu";
+import { Tooltip } from "../ui/Tooltip";
+import { AreaDialog, AreaGlyph } from "./AreaDialog";
 import { AuthGate } from "./AuthGate";
+import { BrandMark } from "./BrandMark";
+import { TaskInspector } from "./TaskInspector";
 
-const NAV_ITEMS = [
-  { to: "/" as const, label: "Focus", icon: CheckCircle2 },
-  { to: "/areas" as const, label: "Areas", icon: LayoutGrid },
-  { to: "/history" as const, label: "History", icon: History },
-  { to: "/rules" as const, label: "Rules", icon: Code2 },
-  { to: "/settings" as const, label: "Settings", icon: Settings },
-];
+function useThemeToggle() {
+  const { preference, cycleTheme } = useTheme();
+  const Icon =
+    preference === "dark" ? Moon : preference === "light" ? Sun : Monitor;
+  return { preference, cycleTheme, Icon };
+}
+
+function useNavCounts() {
+  const tasks = useTasks().data ?? [];
+  return useMemo(() => {
+    let overdue = 0;
+    let today = 0;
+    let anytime = 0;
+    for (const t of tasks) {
+      if (t.projection.bucket === "overdue") overdue += 1;
+      else if (t.projection.bucket === "due_today") today += 1;
+      else if (t.projection.bucket === "anytime") anytime += 1;
+    }
+    return { overdue, today: overdue + today, anytime };
+  }, [tasks]);
+}
+
+function isActive(pathname: string, to: string): boolean {
+  return to === "/"
+    ? pathname === "/"
+    : pathname === to || pathname.startsWith(`${to}/`);
+}
+
+function NavItem({
+  to,
+  label,
+  icon: Icon,
+  count,
+  countTone,
+  pathname,
+}: {
+  to: "/" | "/upcoming" | "/anytime" | "/history" | "/rules";
+  label: string;
+  icon: LucideIcon;
+  count?: number;
+  countTone?: "terracotta" | "ochre";
+  pathname: string;
+}) {
+  const active = isActive(pathname, to);
+  return (
+    <Link
+      to={to}
+      className={cn(
+        "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
+        active
+          ? "bg-hover font-medium text-ink"
+          : "text-ink-muted hover:bg-hover/60 hover:text-ink",
+      )}
+    >
+      <Icon
+        className={cn(
+          "h-4 w-4 shrink-0",
+          active ? "text-ink" : "text-ink-faint",
+        )}
+      />
+      <span className="flex-1 truncate">{label}</span>
+      {count !== undefined && count > 0 && (
+        <span
+          className={cn(
+            "text-xs tabular-nums",
+            countTone === "terracotta"
+              ? "font-medium text-terracotta"
+              : countTone === "ochre"
+                ? "font-medium text-ochre"
+                : "text-ink-faint",
+          )}
+        >
+          {count}
+        </span>
+      )}
+    </Link>
+  );
+}
+
+function AreaNavItem({
+  area,
+  pathname,
+}: {
+  area: AreaSummary;
+  pathname: string;
+}) {
+  const active = pathname === `/areas/${area.id}`;
+  const count = area.dueCount + area.anytimeCount;
+  return (
+    <Link
+      to="/areas/$areaId"
+      params={{ areaId: area.id }}
+      className={cn(
+        "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
+        active
+          ? "bg-hover font-medium text-ink"
+          : "text-ink-muted hover:bg-hover/60 hover:text-ink",
+      )}
+    >
+      <AreaGlyph area={area} className="h-4 w-4" />
+      <span className="flex-1 truncate">{area.name}</span>
+      {count > 0 && (
+        <span
+          className={cn(
+            "text-xs tabular-nums",
+            area.overdueCount > 0
+              ? "font-medium text-terracotta"
+              : area.dueCount > 0
+                ? "font-medium text-ochre"
+                : "text-ink-faint",
+          )}
+        >
+          {count}
+        </span>
+      )}
+    </Link>
+  );
+}
+
+function Sidebar({
+  pathname,
+  householdName,
+  awayLabel,
+  user,
+}: {
+  pathname: string;
+  householdName: string | null;
+  awayLabel: string | null;
+  user: { displayName: string; accentColor: string } | null;
+}) {
+  const counts = useNavCounts();
+  const areas = [...(useAreas().data ?? [])].sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
+  );
+  const [addingArea, setAddingArea] = useState(false);
+  const { preference, cycleTheme, Icon: ThemeIcon } = useThemeToggle();
+
+  return (
+    <aside className="sticky top-0 hidden h-dvh w-[220px] shrink-0 flex-col border-r border-border bg-rail md:flex">
+      <Link
+        to="/"
+        className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4"
+      >
+        <BrandMark />
+        <span className="font-display text-[15px] font-medium tracking-tight text-ink">
+          Horologia
+        </span>
+        {householdName && (
+          <span className="min-w-0 truncate text-xs text-ink-faint">
+            {householdName}
+          </span>
+        )}
+      </Link>
+
+      <nav
+        aria-label="Primary"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-2"
+      >
+        <div className="flex flex-col gap-px">
+          <NavItem
+            to="/"
+            label="Today"
+            icon={SunMedium}
+            count={counts.today}
+            countTone={counts.overdue > 0 ? "terracotta" : "ochre"}
+            pathname={pathname}
+          />
+          <NavItem
+            to="/upcoming"
+            label="Upcoming"
+            icon={CalendarRange}
+            pathname={pathname}
+          />
+          <NavItem
+            to="/anytime"
+            label="Anytime"
+            icon={Inbox}
+            count={counts.anytime}
+            pathname={pathname}
+          />
+        </div>
+
+        <div className="my-2 h-px bg-border" />
+        <div className="flex h-7 items-center justify-between px-2">
+          <Link
+            to="/areas"
+            className="text-[11px] font-semibold tracking-wide text-ink-faint uppercase hover:text-ink"
+          >
+            Areas
+          </Link>
+          <Tooltip content="New area" side="right">
+            <button
+              type="button"
+              aria-label="New area"
+              onClick={() => setAddingArea(true)}
+              className="rounded p-0.5 text-ink-faint hover:bg-hover hover:text-ink"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        </div>
+        <div className="flex flex-col gap-px">
+          {areas.map((area) => (
+            <AreaNavItem key={area.id} area={area} pathname={pathname} />
+          ))}
+          {areas.length === 0 && (
+            <button
+              type="button"
+              onClick={() => setAddingArea(true)}
+              className="flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] text-ink-faint hover:bg-hover/60 hover:text-ink"
+            >
+              <Plus className="h-4 w-4" />
+              Add an area
+            </button>
+          )}
+        </div>
+
+        <div className="my-2 h-px bg-border" />
+        <div className="flex flex-col gap-px">
+          <NavItem
+            to="/history"
+            label="History"
+            icon={History}
+            pathname={pathname}
+          />
+          <NavItem to="/rules" label="Rules" icon={Code2} pathname={pathname} />
+        </div>
+      </nav>
+
+      {awayLabel && (
+        <Link
+          to="/settings"
+          hash="away"
+          className="flex h-8 shrink-0 items-center gap-2 border-t border-border px-4 text-xs text-sage hover:bg-sage-soft/60"
+        >
+          <Palmtree className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{awayLabel}</span>
+        </Link>
+      )}
+
+      <div className="flex h-12 shrink-0 items-center gap-2 border-t border-border px-3">
+        {user && (
+          <span
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white"
+            style={{ backgroundColor: user.accentColor }}
+            aria-hidden="true"
+          >
+            {user.displayName.slice(0, 1).toUpperCase()}
+          </span>
+        )}
+        <span className="min-w-0 flex-1 truncate text-[13px] text-ink">
+          {user?.displayName}
+        </span>
+        <Tooltip content="Settings">
+          <Link
+            to="/settings"
+            aria-label="Settings"
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded-md text-ink-faint hover:bg-hover hover:text-ink",
+              isActive(pathname, "/settings") && "bg-hover text-ink",
+            )}
+          >
+            <Settings className="h-4 w-4" />
+          </Link>
+        </Tooltip>
+        <Tooltip content={`Theme: ${preference}`}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Theme: ${preference}`}
+            onClick={cycleTheme}
+          >
+            <ThemeIcon className="h-4 w-4" />
+          </Button>
+        </Tooltip>
+      </div>
+
+      <AreaDialog open={addingArea} onOpenChange={setAddingArea} />
+    </aside>
+  );
+}
+
+function TabLink({
+  to,
+  label,
+  icon: Icon,
+  active,
+  badge,
+}: {
+  to: "/" | "/upcoming" | "/anytime" | "/areas";
+  label: string;
+  icon: LucideIcon;
+  active: boolean;
+  badge?: number;
+}) {
+  return (
+    <Link
+      to={to}
+      className={cn(
+        "relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium",
+        active ? "text-ink" : "text-ink-faint",
+      )}
+    >
+      <Icon className="h-5 w-5" />
+      {label}
+      {badge !== undefined && badge > 0 && (
+        <span className="absolute top-1 left-[calc(50%+6px)] rounded-full bg-terracotta px-1 text-[9px] leading-[14px] font-semibold text-white tabular-nums">
+          {badge}
+        </span>
+      )}
+    </Link>
+  );
+}
+
+function MobileTabBar({
+  pathname,
+  awayLabel,
+}: {
+  pathname: string;
+  awayLabel: string | null;
+}) {
+  const counts = useNavCounts();
+  const { preference, cycleTheme, Icon: ThemeIcon } = useThemeToggle();
+  const moreActive = ["/history", "/rules", "/settings"].some((p) =>
+    isActive(pathname, p),
+  );
+  return (
+    <nav
+      aria-label="Primary"
+      className="fixed inset-x-0 bottom-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-bottom))] border-t border-border bg-rail/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm md:hidden"
+    >
+      <TabLink
+        to="/"
+        label="Today"
+        icon={SunMedium}
+        active={pathname === "/"}
+        badge={counts.today}
+      />
+      <TabLink
+        to="/upcoming"
+        label="Upcoming"
+        icon={CalendarRange}
+        active={isActive(pathname, "/upcoming")}
+      />
+      <TabLink
+        to="/anytime"
+        label="Anytime"
+        icon={Inbox}
+        active={isActive(pathname, "/anytime")}
+      />
+      <TabLink
+        to="/areas"
+        label="Areas"
+        icon={LayoutGrid}
+        active={isActive(pathname, "/areas")}
+      />
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium outline-none",
+            moreActive ? "text-ink" : "text-ink-faint",
+          )}
+        >
+          <MoreHorizontal className="h-5 w-5" />
+          More
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="end" className="min-w-48">
+          <MoreLink to="/history" icon={History} label="History" />
+          <MoreLink to="/rules" icon={Code2} label="Rules" />
+          <MoreLink to="/settings" icon={Settings} label="Settings" />
+          <DropdownMenuSeparator />
+          {awayLabel && (
+            <DropdownMenuItem asChild>
+              <Link to="/settings" hash="away" className="text-sage">
+                <span className="flex items-center gap-2">
+                  <Palmtree className="h-3.5 w-3.5" />
+                  {awayLabel}
+                </span>
+              </Link>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            onSelect={(e) => {
+              e.preventDefault();
+              cycleTheme();
+            }}
+          >
+            <span className="flex items-center gap-2">
+              <ThemeIcon className="h-3.5 w-3.5 text-ink-faint" />
+              Theme
+            </span>
+            <span className="text-xs text-ink-faint capitalize">
+              {preference}
+            </span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </nav>
+  );
+}
+
+function MoreLink({
+  to,
+  icon: Icon,
+  label,
+}: {
+  to: "/history" | "/rules" | "/settings";
+  icon: LucideIcon;
+  label: string;
+}) {
+  return (
+    <DropdownMenuItem asChild>
+      <Link to={to}>
+        <span className="flex items-center gap-2">
+          <Icon className="h-3.5 w-3.5 text-ink-faint" />
+          {label}
+        </span>
+      </Link>
+    </DropdownMenuItem>
+  );
+}
+
+function CenteredMessage({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-dvh items-center justify-center p-6 text-center">
+      {children}
+    </div>
+  );
+}
+
+/** Hosts `?task=` details: a 420px split pane at ≥1024px, a drawer below. */
+function InspectorHost() {
+  const { task, edit } = useSearch({ strict: false });
+  const inspector = useInspector();
+  const wide = useMediaQuery("(min-width: 1024px)");
+  if (!task) return null;
+  const content = (
+    <TaskInspector
+      taskId={task}
+      editSchedule={edit === "schedule"}
+      onClose={inspector.close}
+    />
+  );
+  if (wide) {
+    return (
+      <aside
+        aria-label="Task details"
+        className="sticky top-0 h-dvh w-[420px] shrink-0 border-l border-border bg-surface"
+      >
+        {content}
+      </aside>
+    );
+  }
+  return (
+    <Dialog open onOpenChange={(open) => !open && inspector.close()}>
+      <DrawerContent title="Task details">{content}</DrawerContent>
+    </Dialog>
+  );
+}
 
 export function AppShell() {
-  const authQuery = useQuery({
-    queryKey: queryKeys.authStatus,
-    queryFn: async () => {
-      const res = await api.GET("/auth/status");
-      return unwrapData(res);
-    },
-    staleTime: 60_000,
-    retry: false,
-  });
-
+  const authQuery = useAuthStatus();
   const authenticated = Boolean(authQuery.data?.authenticated);
-
-  const householdQuery = useQuery({
-    queryKey: queryKeys.household,
-    queryFn: async () => {
-      const res = await api.GET("/household");
-      return unwrapData(res);
-    },
-    enabled: authenticated,
-    staleTime: 5 * 60_000,
-  });
-
-  const awayQuery = useQuery({
-    queryKey: queryKeys.awayPeriods,
-    queryFn: async () => {
-      const res = await api.GET("/away-periods");
-      return unwrapData(res);
-    },
-    enabled: authenticated,
-    staleTime: 2 * 60_000,
-  });
-
+  const household = useHousehold(authenticated).data;
+  const away = useAwayPeriods(authenticated).data;
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { preference, cycleTheme } = useTheme();
-  const ThemeIcon =
-    preference === "dark" ? Moon : preference === "light" ? Sun : Monitor;
 
   if (authQuery.isLoading) {
     return (
-      <div className="paper-grain flex min-h-dvh items-center justify-center p-6">
-        <div className="flex items-center gap-3 text-sm text-ink-muted">
-          <Clock className="h-4.5 w-4.5 animate-pulse text-accent" />
-          <span>Opening Horologia…</span>
-        </div>
-      </div>
+      <CenteredMessage>
+        <span className="flex items-center gap-2 text-[13px] text-ink-muted">
+          <BrandMark className="animate-pulse" />
+          Opening Horologia…
+        </span>
+      </CenteredMessage>
     );
   }
 
   if (authQuery.error || !authQuery.data) {
     return (
-      <div className="paper-grain flex min-h-dvh items-center justify-center p-6">
-        <div className="max-w-sm rounded-2xl border border-border-strong bg-surface p-6 text-center shadow-[var(--shadow-md)]">
-          <h1 className="font-display text-xl font-medium text-ink">
+      <CenteredMessage>
+        <div className="max-w-sm">
+          <p className="text-[15px] font-semibold text-ink">
             Cannot reach Horologia
-          </h1>
-          <p className="mt-2 text-sm text-ink-muted">
-            Check that the Horologia server is running, then reload this page.
           </p>
-          <button
-            type="button"
+          <p className="mt-1 text-[13px] text-ink-muted">
+            Check that the server is running, then try again.
+          </p>
+          <Button
+            variant="primary"
+            className="mt-4"
             onClick={() => void authQuery.refetch()}
-            className="mt-4 inline-flex h-9.5 items-center justify-center rounded-xl bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover"
           >
             Try again
-          </button>
+          </Button>
         </div>
-      </div>
+      </CenteredMessage>
     );
   }
 
@@ -101,184 +554,34 @@ export function AppShell() {
     return <AuthGate status={authQuery.data} />;
   }
 
-  const currentUser = authQuery.data.user;
-  const householdName = householdQuery.data?.name ?? "Horologia";
-  const activeAway = awayQuery.data?.find((period) =>
-    isAwayPeriodActive(period),
-  );
-
-  const isNavActive = (to: string) =>
-    to === "/" ? pathname === "/" : pathname.startsWith(to);
+  const user = authQuery.data.user;
+  const name = household?.name.trim() ?? "";
+  const householdName =
+    name &&
+    name.toLowerCase() !== "horologia" &&
+    name.toLowerCase() !== "our home"
+      ? name
+      : null;
+  const activeAway = away?.find((p) => isAwayPeriodActive(p));
+  const awayLabel = activeAway
+    ? `Away: ${activeAway.label} · until ${formatPlainDate(activeAway.endDate)}`
+    : null;
 
   return (
-    <div className="paper-grain flex min-h-dvh flex-col md:flex-row">
-      {/* Desktop left navigation rail (>= 768px) */}
-      <aside className="hidden md:sticky md:top-0 md:flex md:h-dvh md:w-56 md:shrink-0 md:flex-col md:justify-between md:border-r md:border-border md:bg-rail md:px-3.5 md:py-5">
-        <div>
-          <Link
-            to="/"
-            search={{ area: undefined }}
-            className="flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-hover/60"
-          >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-ink shadow-[var(--shadow-sm)]">
-              <Clock className="h-4 w-4" />
-            </span>
-            <div className="min-w-0">
-              <p className="truncate font-display text-lg font-medium leading-tight tracking-tight text-ink">
-                Horologia
-              </p>
-              <p className="truncate text-[11px] text-ink-faint">
-                {householdName}
-              </p>
-            </div>
-          </Link>
-
-          <nav aria-label="Primary" className="mt-6 flex flex-col gap-1">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = isNavActive(item.to);
-              return (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  search={item.to === "/" ? { area: undefined } : undefined}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors ${
-                    active
-                      ? "bg-surface text-ink shadow-[var(--shadow-sm)] ring-1 ring-border"
-                      : "text-ink-muted hover:bg-hover/70 hover:text-ink"
-                  }`}
-                >
-                  <Icon
-                    className={`h-4 w-4 ${active ? "text-accent" : "text-ink-faint"}`}
-                  />
-                  {item.label}
-                </Link>
-              );
-            })}
-          </nav>
-
-          {activeAway && (
-            <Link
-              to="/history"
-              className="mt-5 block rounded-xl border border-sage/30 bg-sage-soft p-3 text-xs text-sage transition-opacity hover:opacity-90"
-            >
-              <div className="flex items-center gap-1.5 font-semibold">
-                <Palmtree className="h-3.5 w-3.5" />
-                Away mode active
-              </div>
-              <p className="mt-1 leading-snug text-ink-muted">
-                {activeAway.label} through {formatPlainDate(activeAway.endDate)}
-              </p>
-            </Link>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-2 border-t border-border pt-3.5">
-          {currentUser && (
-            <div className="flex items-center gap-2.5 px-2 py-1">
-              <span
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-                style={{ backgroundColor: currentUser.accentColor }}
-              >
-                {currentUser.displayName.slice(0, 1).toUpperCase()}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-ink">
-                  {currentUser.displayName}
-                </p>
-                <p className="truncate font-mono text-[11px] text-ink-faint">
-                  @{currentUser.username}
-                </p>
-              </div>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={cycleTheme}
-            className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink"
-          >
-            <span className="flex items-center gap-2">
-              <ThemeIcon className="h-3.5 w-3.5 text-ink-faint" />
-              Appearance
-            </span>
-            <span className="capitalize text-ink-faint">{preference}</span>
-          </button>
-        </div>
-      </aside>
-
-      {/* Mobile compact header (< 768px) */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-rail/90 px-4 py-3 backdrop-blur-md md:hidden">
-        <Link
-          to="/"
-          search={{ area: undefined }}
-          className="flex items-center gap-2"
-        >
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-accent-ink">
-            <Clock className="h-3.5 w-3.5" />
-          </span>
-          <span className="font-display text-base font-medium tracking-tight text-ink">
-            Horologia
-          </span>
-        </Link>
-        <div className="flex items-center gap-2">
-          {activeAway && (
-            <Link
-              to="/history"
-              className="inline-flex items-center gap-1 rounded-full bg-sage-soft px-2.5 py-1 text-[11px] font-medium text-sage"
-            >
-              <Palmtree className="h-3 w-3" />
-              Away
-            </Link>
-          )}
-          <button
-            type="button"
-            onClick={cycleTheme}
-            aria-label={`Theme: ${preference}`}
-            className="rounded-lg p-1.5 text-ink-muted hover:bg-hover hover:text-ink"
-          >
-            <ThemeIcon className="h-4 w-4" />
-          </button>
-          {currentUser && (
-            <span
-              className="flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold text-white"
-              style={{ backgroundColor: currentUser.accentColor }}
-              title={currentUser.displayName}
-            >
-              {currentUser.displayName.slice(0, 1).toUpperCase()}
-            </span>
-          )}
-        </div>
-      </header>
-
-      {/* Main page viewport */}
-      <main className="min-w-0 flex-1 pb-24 md:pb-12">
-        <Outlet />
-      </main>
-
-      {/* Mobile bottom tab bar (< 768px) */}
-      <nav
-        aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-border bg-rail/95 px-1 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden"
-      >
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = isNavActive(item.to);
-          return (
-            <Link
-              key={item.to}
-              to={item.to}
-              search={item.to === "/" ? { area: undefined } : undefined}
-              className={`flex min-w-14 flex-col items-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-medium transition-colors ${
-                active ? "text-accent" : "text-ink-faint hover:text-ink-muted"
-              }`}
-            >
-              <Icon className="h-4.5 w-4.5" />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
-      </nav>
+    <div className="flex min-h-dvh">
+      <Sidebar
+        pathname={pathname}
+        householdName={householdName}
+        awayLabel={awayLabel}
+        user={user}
+      />
+      <div className="flex min-w-0 flex-1">
+        <main className="min-w-0 flex-1 pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0">
+          <Outlet />
+        </main>
+        <InspectorHost />
+      </div>
+      <MobileTabBar pathname={pathname} awayLabel={awayLabel} />
     </div>
   );
 }

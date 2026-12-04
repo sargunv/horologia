@@ -1,6 +1,4 @@
-@import "@fontsource/fraunces/400.css";
 @import "@fontsource/fraunces/500.css";
-@import "@fontsource/fraunces/600.css";
 @import "@fontsource/plus-jakarta-sans/400.css";
 @import "@fontsource/plus-jakarta-sans/500.css";
 @import "@fontsource/plus-jakarta-sans/600.css";
@@ -11,6 +9,14 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * Horologia: warm linen and espresso.
+ *
+ * Flat surfaces separated by 1px hairlines, ink in three weights, and colour
+ * reserved for state: pine for action, sage for fresh, ochre for due,
+ * terracotta for late, stone for quiet.
+ */
+
 :root {
   color-scheme: light;
   --bg-canvas: #faf8f4;
@@ -18,8 +24,8 @@
   --bg-surface: #ffffff;
   --bg-subtle: #f2eee6;
   --bg-hover: #ebe5da;
-  --border: #e3dcd0;
-  --border-strong: #cfc5b5;
+  --border: #e6dfd3;
+  --border-strong: #d2c8b8;
   --ink: #23201c;
   --ink-muted: #5e564d;
   --ink-faint: #8a8075;
@@ -31,7 +37,7 @@
 
   --sage: #4c7c60;
   --sage-soft: #eaf3ed;
-  --ochre: #b57b24;
+  --ochre: #a86f1c;
   --ochre-soft: #fbf2e1;
   --terracotta: #b84a32;
   --terracotta-soft: #faeae5;
@@ -39,26 +45,33 @@
   --stone-soft: #efebe4;
 
   --ring: #2d5a47;
-  --shadow-sm: 0 1px 2px rgba(35, 32, 28, 0.05);
-  --shadow-md:
-    0 8px 24px -6px rgba(35, 32, 28, 0.1), 0 2px 6px -2px rgba(35, 32, 28, 0.05);
-  --shadow-lg:
-    0 22px 48px -12px rgba(35, 32, 28, 0.18),
-    0 4px 14px -4px rgba(35, 32, 28, 0.08);
+  --shadow-pop:
+    0 12px 32px -12px rgba(35, 32, 28, 0.22),
+    0 2px 6px -2px rgba(35, 32, 28, 0.08);
+
+  /* Code: quiet, ink-led Starlark colours on linen. */
+  --syn-keyword: #7a3f73;
+  --syn-string: #3f7254;
+  --syn-number: #a5621a;
+  --syn-comment: #958b7f;
+  --syn-function: #2d5a8a;
+  --syn-property: #4f5c5a;
+  --syn-heading: #23201c;
+  --syn-punct: #7d7468;
 }
 
 .dark {
   color-scheme: dark;
   --bg-canvas: #171513;
-  --bg-rail: #1c1916;
-  --bg-surface: #221f1c;
-  --bg-subtle: #2b2723;
-  --bg-hover: #332e29;
-  --border: #35302a;
-  --border-strong: #4a433b;
+  --bg-rail: #1b1916;
+  --bg-surface: #201d1a;
+  --bg-subtle: #29251f;
+  --bg-hover: #312c26;
+  --border: #322d27;
+  --border-strong: #463f37;
   --ink: #f2ece4;
   --ink-muted: #b6aa9c;
-  --ink-faint: #847a6e;
+  --ink-faint: #8a8074;
 
   --accent: #6ea88c;
   --accent-hover: #81b89d;
@@ -75,11 +88,17 @@
   --stone-soft: #2c2824;
 
   --ring: #6ea88c;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md:
-    0 10px 28px -6px rgba(0, 0, 0, 0.45), 0 2px 8px -2px rgba(0, 0, 0, 0.3);
-  --shadow-lg:
-    0 24px 54px -12px rgba(0, 0, 0, 0.65), 0 6px 18px -4px rgba(0, 0, 0, 0.4);
+  --shadow-pop:
+    0 14px 36px -12px rgba(0, 0, 0, 0.6), 0 2px 8px -2px rgba(0, 0, 0, 0.4);
+
+  --syn-keyword: #d6a6d0;
+  --syn-string: #9fcfa9;
+  --syn-number: #e8b468;
+  --syn-comment: #857b70;
+  --syn-function: #93bce6;
+  --syn-property: #c4c0b4;
+  --syn-heading: #f2ece4;
+  --syn-punct: #a39888;
 }
 
 @theme inline {
@@ -120,6 +139,7 @@
     background-color: var(--bg-canvas);
     color: var(--ink);
     font-family: var(--font-sans);
+    font-size: 16px;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -132,15 +152,6 @@
     color: var(--ink);
   }
 
-  h1,
-  h2,
-  .font-display {
-    font-family: var(--font-display);
-    font-variation-settings:
-      "SOFT" 50,
-      "WONK" 0;
-  }
-
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]) {
     cursor: pointer;
@@ -148,29 +159,20 @@
 
   :focus-visible {
     outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    outline-offset: 1px;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 24%, transparent);
+  }
+
+  input[type="search"]::-webkit-search-cancel-button {
+    appearance: none;
   }
 }
 
-/* Subtle paper grain on main canvas without distraction */
-.paper-grain {
-  background-image: radial-gradient(rgba(35, 32, 28, 0.024) 1px, transparent 0);
-  background-size: 20px 20px;
-}
-
-.dark .paper-grain {
-  background-image: radial-gradient(
-    rgba(242, 236, 228, 0.025) 1px,
-    transparent 0
-  );
-}
-
-/* Tabular numbers for schedules, durations, and metrics */
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Dialog subtle entrance */
+/* Overlays fade; panels fade and settle from 0.985 scale. No translate on
+ * the centred dialog, so Tailwind's transform utilities can't fight it. */
 @keyframes overlay-in {
   from {
     opacity: 0;
@@ -180,28 +182,55 @@
   }
 }
 
-@keyframes sheet-in {
+@keyframes dialog-in {
   from {
     opacity: 0;
-    transform: translate(-50%, -48%) scale(0.985);
+    transform: scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    transform: scale(1);
   }
 }
 
-.animate-overlay-in {
-  animation: overlay-in 150ms ease-out;
+@keyframes drawer-right-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
 }
 
-.animate-sheet-in {
-  animation: sheet-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+@keyframes drawer-up-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@utility animate-overlay-in {
+  animation: overlay-in 140ms ease-out;
+}
+
+@utility animate-dialog-in {
+  animation: dialog-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@utility animate-drawer-right-in {
+  animation: drawer-right-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@utility animate-drawer-up-in {
+  animation: drawer-up-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-overlay-in,
-  .animate-sheet-in {
-    animation: none;
+  *,
+  ::before,
+  ::after {
+    animation-duration: 1ms !important;
   }
 }

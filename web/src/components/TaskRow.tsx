@@ -1,260 +1,246 @@
-import {
-  BellOff,
-  Calendar,
-  Check,
-  Clock,
-  FastForward,
-  MoreHorizontal,
-  Pause,
-  RotateCcw,
-} from "lucide-react";
+import { AlignLeft, Check, MoreHorizontal, Pause, Repeat } from "lucide-react";
 import { useState } from "react";
 
 import type { AreaSummary, TaskWithProjection, User } from "../lib/api";
+import { terseDueLabel, todayPlainDate } from "../lib/dates";
 import {
-  buildSnoozePresets,
-  plainDateToSnoozeIso,
-  todayPlainDate,
-} from "../lib/dates";
-import { bucketLabel, getDuenessTone } from "../lib/dueness";
-import { Badge } from "../ui/Badge";
-import { Button } from "../ui/Button";
-import { Dialog, DialogContent } from "../ui/Dialog";
+  duenessToPercent,
+  duenessTone,
+  isQuietBucket,
+  type DuenessTone,
+} from "../lib/dueness";
+import type { TaskActions } from "../lib/useTaskActions";
+import { cn } from "../ui/cn";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
-import { DuenessSpine } from "../ui/DuenessMeter";
-import { Field, Input } from "../ui/Input";
 import { Tooltip } from "../ui/Tooltip";
-import { AreaIcon } from "./AreaIcon";
+import { AreaGlyph } from "./AreaDialog";
+import { SnoozeDateDialog, TaskActionItems } from "./TaskMenus";
 
+const TONE_BG: Record<DuenessTone, string> = {
+  sage: "bg-sage",
+  ochre: "bg-ochre",
+  terracotta: "bg-terracotta",
+  stone: "bg-stone",
+};
+
+/** A 24×4 dueness bar, only for after-completion chores. */
+function FreshnessBar({ task }: { task: TaskWithProjection }) {
+  const { dueness, bucket } = task.projection;
+  if (dueness === null || task.schedule.kind !== "after_completion") {
+    return null;
+  }
+  return (
+    <span
+      aria-label={`${Math.round(dueness * 100)}% of interval elapsed`}
+      className="relative hidden h-1 w-6 shrink-0 overflow-hidden rounded-full bg-subtle sm:block"
+    >
+      <span
+        className={cn(
+          "absolute inset-y-0 left-0 rounded-full",
+          TONE_BG[duenessTone(dueness, bucket)],
+        )}
+        style={{ width: `${duenessToPercent(dueness)}%` }}
+      />
+    </span>
+  );
+}
+
+/** "3d late" in terracotta, "Today" in ochre, otherwise a quiet date. */
+function DueText({ task }: { task: TaskWithProjection }) {
+  const { bucket, nextDueDate, reason } = task.projection;
+  if (bucket === "anytime" || bucket === "completed") return null;
+
+  const useDate =
+    nextDueDate !== null &&
+    (bucket === "overdue" ||
+      bucket === "due_today" ||
+      bucket === "upcoming" ||
+      bucket === "scheduled" ||
+      bucket === "fresh");
+  const label = useDate
+    ? terseDueLabel(nextDueDate.slice(0, 10), todayPlainDate())
+    : reason;
+
+  return (
+    <Tooltip content={reason}>
+      <span
+        className={cn(
+          "max-w-36 shrink-0 truncate text-right text-xs tabular-nums",
+          bucket === "overdue"
+            ? "font-medium text-terracotta"
+            : bucket === "due_today"
+              ? "font-medium text-ochre"
+              : "text-ink-faint",
+        )}
+      >
+        {label}
+      </span>
+    </Tooltip>
+  );
+}
+
+/**
+ * A flat 40px (48px on phones) row inside a `divide-y` list. The leading
+ * circle completes immediately with an Undo toast; the rest opens the
+ * inspector; the ⋯ menu holds skip, snooze, date and pause actions.
+ */
 export function TaskRow({
   task,
   area,
-  assignee,
-  isPendingAction,
-  onComplete,
-  onSkip,
-  onSnooze,
-  onUnsnooze,
-  onSelect,
+  owner,
+  actions,
+  selected,
+  onOpen,
 }: {
   task: TaskWithProjection;
-  area: AreaSummary | undefined;
-  assignee: User | undefined;
-  isPendingAction: boolean;
-  onComplete: (task: TaskWithProjection) => void;
-  onSkip: (task: TaskWithProjection) => void;
-  onSnooze: (task: TaskWithProjection, untilIso: string, label: string) => void;
-  onUnsnooze: (task: TaskWithProjection) => void;
-  onSelect: (task: TaskWithProjection) => void;
+  /** Pass only in cross-area views. */
+  area?: AreaSummary;
+  /** Pass only when the person filter is Everyone. */
+  owner?: User;
+  actions: TaskActions;
+  selected: boolean;
+  onOpen: (task: TaskWithProjection) => void;
 }) {
-  const [pickDateOpen, setPickDateOpen] = useState(false);
-  const [customDate, setCustomDate] = useState(todayPlainDate());
-  const { projection } = task;
-  const tone = getDuenessTone(projection.dueness, projection.bucket);
-  const presets = buildSnoozePresets();
-
-  const duenessBadge = `${Math.round(projection.dueness * 100)}%`;
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const pending = actions.isPending(task.id);
+  const { bucket, openOccurrenceCount } = task.projection;
+  const recurring = task.schedule.kind !== "once";
+  const quiet = isQuietBucket(bucket);
+  const notePreview = task.notes.trim().split("\n")[0] ?? "";
 
   return (
-    <>
-      <div
-        className={`group flex items-center gap-3.5 rounded-2xl border border-border bg-surface px-3.5 py-3 shadow-[var(--shadow-sm)] transition-colors hover:border-border-strong sm:px-4 ${
-          isPendingAction ? "opacity-55" : ""
-        }`}
+    <div
+      className={cn(
+        "group relative flex h-12 items-center gap-3 px-4 transition-colors md:h-10",
+        selected ? "bg-accent-soft/60" : "hover:bg-subtle/70",
+        pending && "opacity-60",
+      )}
+    >
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={pending}
+        aria-label={`Complete ${task.title}`}
+        disabled={pending}
+        onClick={() => void actions.complete(task)}
+        className={cn(
+          "group/check flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors",
+          pending
+            ? "border-accent bg-accent text-accent-ink"
+            : bucket === "overdue"
+              ? "border-terracotta/70 hover:bg-terracotta-soft"
+              : bucket === "due_today"
+                ? "border-ochre/70 hover:bg-ochre-soft"
+                : "border-border-strong hover:border-accent hover:bg-accent-soft",
+        )}
       >
-        <Tooltip
-          content={`${bucketLabel(projection.bucket)} — dueness ${duenessBadge}`}
+        <Check
+          strokeWidth={3}
+          className={cn(
+            "h-3 w-3 transition-opacity",
+            pending
+              ? "opacity-100"
+              : "text-accent opacity-0 group-hover/check:opacity-100",
+          )}
+        />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => onOpen(task)}
+        className="flex h-full min-w-0 flex-1 items-center gap-2 text-left focus:outline-none focus-visible:underline"
+      >
+        <span
+          className={cn(
+            "truncate text-sm",
+            quiet ? "text-ink-muted" : "text-ink",
+          )}
         >
-          <div className="py-0.5">
-            <DuenessSpine
-              dueness={projection.dueness}
-              bucket={projection.bucket}
-            />
-          </div>
+          {task.title}
+        </span>
+        {recurring && openOccurrenceCount > 1 && (
+          <span className="shrink-0 font-mono text-[11px] font-medium text-terracotta tabular-nums">
+            ×{openOccurrenceCount}
+          </span>
+        )}
+        {task.paused && (
+          <Pause
+            aria-label="Paused"
+            className="h-3 w-3 shrink-0 text-ink-faint"
+          />
+        )}
+        {!recurring && notePreview && (
+          <span className="hidden min-w-0 items-center gap-1 text-xs text-ink-faint md:flex">
+            <AlignLeft className="h-3 w-3 shrink-0" />
+            <span className="truncate">{notePreview}</span>
+          </span>
+        )}
+      </button>
+
+      {area && (
+        <span className="hidden max-w-32 shrink-0 items-center gap-1 text-[11px] text-ink-faint lg:flex">
+          <AreaGlyph area={area} className="h-3 w-3" />
+          <span className="truncate">{area.name}</span>
+        </span>
+      )}
+      {area && <AreaGlyph area={area} className="h-3 w-3 lg:hidden" />}
+
+      {owner && (
+        <Tooltip content={owner.displayName}>
+          <span
+            aria-label={`Assigned to ${owner.displayName}`}
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: owner.accentColor }}
+          />
         </Tooltip>
+      )}
 
-        {/* Main clickable body */}
-        <button
-          type="button"
-          onClick={() => onSelect(task)}
-          className="flex min-w-0 flex-1 flex-col gap-1 text-left focus:outline-none"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate text-[15px] font-medium leading-snug text-ink group-hover:text-accent">
-              {task.title}
-            </span>
-            {projection.openOccurrenceCount > 1 && (
-              <Badge tone="terracotta" className="font-mono tabular-nums">
-                {projection.openOccurrenceCount} owed
-              </Badge>
-            )}
-            {task.paused && (
-              <Badge tone="stone">
-                <Pause className="h-3 w-3" />
-                Paused
-              </Badge>
-            )}
-            {projection.bucket === "snoozed" && (
-              <Badge tone="stone">
-                <BellOff className="h-3 w-3" />
-                Snoozed
-              </Badge>
-            )}
-          </div>
+      {recurring && (
+        <Repeat
+          aria-label="Repeats"
+          className="h-3 w-3 shrink-0 text-ink-faint"
+        />
+      )}
+      <FreshnessBar task={task} />
+      <DueText task={task} />
 
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-            <span
-              className={
-                tone === "overdue"
-                  ? "font-medium text-terracotta"
-                  : tone === "approaching"
-                    ? "font-medium text-ochre"
-                    : "text-ink-muted"
-              }
-            >
-              {projection.reason}
-            </span>
-
-            {area && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-ink-muted">
-                <AreaIcon
-                  name={area.icon}
-                  className="h-3 w-3"
-                  style={{ color: area.color }}
-                />
-                {area.name}
-              </span>
-            )}
-
-            {assignee && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink-muted">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: assignee.accentColor }}
-                />
-                {assignee.displayName}
-              </span>
-            )}
-          </div>
-        </button>
-
-        {/* Quick actions */}
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            variant={
-              tone === "overdue" || tone === "approaching"
-                ? "primary"
-                : "secondary"
-            }
-            size="sm"
-            disabled={isPendingAction}
-            onClick={() => onComplete(task)}
-            aria-label={`Mark ${task.title} done`}
-            className="h-8.5 rounded-xl px-3"
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`More actions for ${task.title}`}
+            className="-mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-faint transition-opacity hover:bg-hover hover:text-ink focus-visible:opacity-100 data-[state=open]:opacity-100 md:opacity-0 md:group-hover:opacity-100"
           >
-            <Check className="h-3.5 w-3.5" />
-            <span>Done</span>
-          </Button>
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <TaskActionItems
+            task={task}
+            actions={actions}
+            onPickSnoozeDate={() => setSnoozeOpen(true)}
+          />
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => onOpen(task)}>
+            Open details
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                disabled={isPendingAction}
-                aria-label={`More actions for ${task.title}`}
-                className="h-8.5 w-8.5 rounded-xl"
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => onSkip(task)}>
-                <span className="flex items-center gap-2">
-                  <FastForward className="h-3.5 w-3.5 text-ink-faint" />
-                  Skip this occurrence
-                </span>
-              </DropdownMenuItem>
-
-              {projection.bucket === "snoozed" && (
-                <DropdownMenuItem onSelect={() => onUnsnooze(task)}>
-                  <span className="flex items-center gap-2">
-                    <RotateCcw className="h-3.5 w-3.5 text-accent" />
-                    Unsnooze now
-                  </span>
-                </DropdownMenuItem>
-              )}
-
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Snooze until</DropdownMenuLabel>
-              {presets.map((preset) => (
-                <DropdownMenuItem
-                  key={preset.key}
-                  onSelect={() => onSnooze(task, preset.until, preset.label)}
-                >
-                  <span className="flex items-center gap-2">
-                    <Clock className="h-3.5 w-3.5 text-ink-faint" />
-                    {preset.label}
-                  </span>
-                  <span className="font-mono text-[11px] text-ink-faint">
-                    {preset.detail}
-                  </span>
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuItem onSelect={() => setPickDateOpen(true)}>
-                <span className="flex items-center gap-2">
-                  <Calendar className="h-3.5 w-3.5 text-ink-faint" />
-                  Pick a date…
-                </span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
-
-      <Dialog open={pickDateOpen} onOpenChange={setPickDateOpen}>
-        <DialogContent
-          size="sm"
-          title="Snooze until date"
-          description={`Hide “${task.title}” until 9:00 AM on the date you pick.`}
-        >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!customDate) return;
-              onSnooze(task, plainDateToSnoozeIso(customDate), customDate);
-              setPickDateOpen(false);
-            }}
-            className="flex flex-col gap-4"
-          >
-            <Field label="Wake date" htmlFor={`snooze-date-${task.id}`}>
-              <Input
-                id={`snooze-date-${task.id}`}
-                type="date"
-                min={todayPlainDate()}
-                value={customDate}
-                onChange={(e) => setCustomDate(e.target.value)}
-                required
-              />
-            </Field>
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setPickDateOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary">
-                Snooze task
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </>
+      {snoozeOpen && (
+        <SnoozeDateDialog
+          task={task}
+          actions={actions}
+          open={snoozeOpen}
+          onOpenChange={setSnoozeOpen}
+        />
+      )}
+    </div>
   );
 }

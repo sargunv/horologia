@@ -1,0 +1,312 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useState } from "react";
+
+import {
+  api,
+  getErrorMessage,
+  queryKeys,
+  unwrapData,
+  unwrapVoid,
+  type TaskActionResponse,
+  type TaskCreate,
+  type TaskUpdate,
+  type TaskWithProjection,
+} from "./api";
+import { formatPlainDate } from "./dates";
+import { useToast } from "./toast";
+
+export interface TaskActions {
+  complete: (task: TaskWithProjection) => Promise<void>;
+  skip: (task: TaskWithProjection) => Promise<void>;
+  snooze: (
+    task: TaskWithProjection,
+    untilIso: string,
+    label: string,
+  ) => Promise<void>;
+  unsnooze: (task: TaskWithProjection) => Promise<void>;
+  undo: (taskId: string, eventId: string) => Promise<void>;
+  update: (
+    task: TaskWithProjection,
+    patch: TaskUpdate,
+    options?: { toast?: string; undoPatch?: TaskUpdate; quiet?: boolean },
+  ) => Promise<TaskWithProjection | null>;
+  remove: (task: TaskWithProjection) => Promise<boolean>;
+  create: (body: TaskCreate) => Promise<TaskWithProjection | null>;
+  isPending: (taskId: string) => boolean;
+}
+
+/**
+ * Every task mutation in one place, so rows, the inspector and quick-add
+ * behave the same: optimistic pending state, cache invalidation, and an
+ * Undo toast wherever the server records an undoable event.
+ */
+export function useTaskActions(): TaskActions {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+
+  const mark = useCallback((id: string, active: boolean) => {
+    setPending((prev) => {
+      const next = new Set(prev);
+      if (active) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const invalidate = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.areas }),
+      queryClient.invalidateQueries({ queryKey: ["events"] }),
+    ]);
+  }, [queryClient]);
+
+  const fail = useCallback(
+    (title: string, err: unknown) => {
+      pushToast({ title, description: getErrorMessage(err), tone: "error" });
+    },
+    [pushToast],
+  );
+
+  const undo = useCallback(
+    async (taskId: string, eventId: string) => {
+      try {
+        const restored = unwrapData(
+          await api.POST("/tasks/{id}/undo", {
+            params: { path: { id: taskId } },
+            body: { eventId },
+          }),
+        );
+        await invalidate();
+        pushToast({ title: `Restored “${restored.title}”` }, 3000);
+      } catch (err) {
+        fail("Could not undo", err);
+      }
+    },
+    [fail, invalidate, pushToast],
+  );
+
+  const withUndo = useCallback(
+    (title: string, description: string | undefined, r: TaskActionResponse) => {
+      pushToast({
+        title,
+        description,
+        action: {
+          label: "Undo",
+          onClick: () => undo(r.task.id, r.event.id),
+        },
+      });
+    },
+    [pushToast, undo],
+  );
+
+  const run = useCallback(
+    async <T>(
+      id: string,
+      failTitle: string,
+      fn: () => Promise<T>,
+    ): Promise<T | null> => {
+      mark(id, true);
+      try {
+        const result = await fn();
+        await invalidate();
+        return result;
+      } catch (err) {
+        fail(failTitle, err);
+        return null;
+      } finally {
+        mark(id, false);
+      }
+    },
+    [fail, invalidate, mark],
+  );
+
+  const complete = useCallback(
+    async (task: TaskWithProjection) => {
+      const result = await run(task.id, "Could not complete task", async () =>
+        unwrapData(
+          await api.POST("/tasks/{id}/complete", {
+            params: { path: { id: task.id } },
+            body: {},
+          }),
+        ),
+      );
+      if (!result) return;
+      const next = result.task.projection.nextDueDate;
+      const ruleCount = result.triggeredRules.length;
+      const parts: string[] = [];
+      if (task.schedule.kind !== "once" && next) {
+        parts.push(`Next: ${formatPlainDate(next.slice(0, 10))}`);
+      }
+      if (ruleCount > 0) {
+        parts.push(`${ruleCount} rule${ruleCount === 1 ? "" : "s"} ran`);
+      }
+      withUndo(
+        `Done: ${task.title}`,
+        parts.length > 0 ? parts.join(" · ") : undefined,
+        result,
+      );
+    },
+    [run, withUndo],
+  );
+
+  const skip = useCallback(
+    async (task: TaskWithProjection) => {
+      const result = await run(task.id, "Could not skip task", async () =>
+        unwrapData(
+          await api.POST("/tasks/{id}/skip", {
+            params: { path: { id: task.id } },
+            body: {},
+          }),
+        ),
+      );
+      if (!result) return;
+      const next = result.task.projection.nextDueDate;
+      withUndo(
+        `Skipped: ${task.title}`,
+        next ? `Next: ${formatPlainDate(next.slice(0, 10))}` : undefined,
+        result,
+      );
+    },
+    [run, withUndo],
+  );
+
+  const snooze = useCallback(
+    async (task: TaskWithProjection, untilIso: string, label: string) => {
+      const result = await run(task.id, "Could not snooze task", async () =>
+        unwrapData(
+          await api.POST("/tasks/{id}/snooze", {
+            params: { path: { id: task.id } },
+            body: { until: untilIso },
+          }),
+        ),
+      );
+      if (!result) return;
+      withUndo(`Snoozed: ${task.title}`, `Until ${label}`, result);
+    },
+    [run, withUndo],
+  );
+
+  const unsnooze = useCallback(
+    async (task: TaskWithProjection) => {
+      const result = await run(task.id, "Could not unsnooze task", async () =>
+        unwrapData(
+          await api.POST("/tasks/{id}/unsnooze", {
+            params: { path: { id: task.id } },
+          }),
+        ),
+      );
+      if (result) pushToast({ title: `Unsnoozed: ${task.title}` }, 3000);
+    },
+    [pushToast, run],
+  );
+
+  const update = useCallback(
+    async (
+      task: TaskWithProjection,
+      patch: TaskUpdate,
+      options?: { toast?: string; undoPatch?: TaskUpdate; quiet?: boolean },
+    ) => {
+      const run_ = options?.quiet
+        ? async () => {
+            try {
+              const saved = unwrapData(
+                await api.PATCH("/tasks/{id}", {
+                  params: { path: { id: task.id } },
+                  body: patch,
+                }),
+              );
+              await invalidate();
+              return saved;
+            } catch (err) {
+              fail("Could not save task", err);
+              return null;
+            }
+          }
+        : () =>
+            run(task.id, "Could not save task", async () =>
+              unwrapData(
+                await api.PATCH("/tasks/{id}", {
+                  params: { path: { id: task.id } },
+                  body: patch,
+                }),
+              ),
+            );
+      const saved = await run_();
+      if (saved && options?.toast) {
+        const undoPatch = options.undoPatch;
+        pushToast({
+          title: options.toast,
+          action: undoPatch
+            ? {
+                label: "Undo",
+                onClick: async () => {
+                  try {
+                    unwrapData(
+                      await api.PATCH("/tasks/{id}", {
+                        params: { path: { id: task.id } },
+                        body: undoPatch,
+                      }),
+                    );
+                    await invalidate();
+                  } catch (err) {
+                    fail("Could not undo", err);
+                  }
+                },
+              }
+            : undefined,
+        });
+      }
+      return saved;
+    },
+    [fail, invalidate, pushToast, run],
+  );
+
+  const remove = useCallback(
+    async (task: TaskWithProjection) => {
+      const ok = await run(task.id, "Could not delete task", async () => {
+        unwrapVoid(
+          await api.DELETE("/tasks/{id}", {
+            params: { path: { id: task.id } },
+          }),
+        );
+        return true;
+      });
+      if (ok) pushToast({ title: `Deleted: ${task.title}` }, 3500);
+      return ok === true;
+    },
+    [pushToast, run],
+  );
+
+  const create = useCallback(
+    async (body: TaskCreate) => {
+      try {
+        const created = unwrapData(await api.POST("/tasks", { body }));
+        await invalidate();
+        return created;
+      } catch (err) {
+        fail("Could not add task", err);
+        return null;
+      }
+    },
+    [fail, invalidate],
+  );
+
+  const isPending = useCallback((id: string) => pending.has(id), [pending]);
+
+  return useMemo(
+    () => ({
+      complete,
+      skip,
+      snooze,
+      unsnooze,
+      undo,
+      update,
+      remove,
+      create,
+      isPending,
+    }),
+    [complete, skip, snooze, unsnooze, undo, update, remove, create, isPending],
+  );
+}

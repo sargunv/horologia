@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
 import {
   Check,
   Copy,
-  KeyRound,
   LogOut,
   Monitor,
   Moon,
@@ -12,49 +12,99 @@ import {
   Trash2,
   UserPlus,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
+import { PageHeader } from "../components/PageHeader";
 import {
   api,
   getErrorMessage,
   queryKeys,
   unwrapData,
   unwrapVoid,
+  type AwayPeriod,
   type CreatedApiToken,
   type User,
 } from "../lib/api";
 import {
   COMMON_TIMEZONES,
+  addDaysPlainDate,
+  formatPlainDateLong,
   formatRelativeTime,
   formatTimestamp,
+  isAwayPeriodActive,
+  isAwayPeriodUpcoming,
+  todayPlainDate,
 } from "../lib/dates";
 import { AREA_COLOR_SWATCHES } from "../lib/dueness";
+import {
+  useAuthStatus,
+  useAwayPeriods,
+  useHousehold,
+  useUsers,
+} from "../lib/queries";
 import { useTheme, type ThemePreference } from "../lib/theme";
 import { useToast } from "../lib/toast";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { cn } from "../ui/cn";
+import { Dialog, DialogContent } from "../ui/Dialog";
 import { Field, Input } from "../ui/Input";
+import { Segmented } from "../ui/Segmented";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 
-export function SettingsPage() {
+function Section({
+  id,
+  title,
+  description,
+  children,
+}: {
+  id: string;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-8 sm:py-9">
+    <section
+      id={id}
+      className="grid scroll-mt-14 grid-cols-1 gap-4 border-b border-border px-4 py-6 md:grid-cols-[200px_1fr] md:gap-8 md:px-6"
+    >
       <div>
-        <h1 className="font-display text-3xl font-medium tracking-tight text-ink sm:text-4xl">
-          Household settings
-        </h1>
-        <p className="mt-1.5 text-sm text-ink-muted">
-          Manage your household timezone, members, widget & CLI tokens, and
-          display preferences.
+        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        <p className="mt-1 text-[13px] leading-relaxed text-ink-muted">
+          {description}
         </p>
       </div>
+      <div className="min-w-0">{children}</div>
+    </section>
+  );
+}
 
-      <div className="mt-7 flex flex-col gap-6">
+function useFailToast() {
+  const { pushToast } = useToast();
+  return (title: string) => (err: unknown) =>
+    pushToast({ title, description: getErrorMessage(err), tone: "error" });
+}
+
+export function SettingsPage() {
+  const hash = useRouterState({ select: (s) => s.location.hash });
+  useEffect(() => {
+    if (!hash) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById(hash)?.scrollIntoView({ block: "start" });
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [hash]);
+
+  return (
+    <div className="flex min-h-full flex-col">
+      <PageHeader title="Settings" personFilter={false} />
+      <div className="max-w-4xl">
         <HouseholdSection />
+        <AwaySection />
         <MembersSection />
         <TokensSection />
-        <AppearanceAndSessionSection />
+        <AppearanceSection />
       </div>
     </div>
   );
@@ -63,670 +113,809 @@ export function SettingsPage() {
 function HouseholdSection() {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
-
-  const householdQuery = useQuery({
-    queryKey: queryKeys.household,
-    queryFn: async () => unwrapData(await api.GET("/household")),
-  });
-
+  const fail = useFailToast();
+  const household = useHousehold().data;
   const [name, setName] = useState("");
   const [timezone, setTimezone] = useState("UTC");
   const [customTz, setCustomTz] = useState("");
 
   useEffect(() => {
-    if (householdQuery.data) {
-      setName(householdQuery.data.name);
-      if (COMMON_TIMEZONES.includes(householdQuery.data.timezone)) {
-        setTimezone(householdQuery.data.timezone);
-        setCustomTz("");
-      } else {
-        setTimezone("__custom__");
-        setCustomTz(householdQuery.data.timezone);
-      }
+    if (!household) return;
+    setName(household.name);
+    if (COMMON_TIMEZONES.includes(household.timezone)) {
+      setTimezone(household.timezone);
+      setCustomTz("");
+    } else {
+      setTimezone("__custom__");
+      setCustomTz(household.timezone);
     }
-  }, [householdQuery.data]);
+  }, [household]);
 
   const effectiveTz =
     timezone === "__custom__" ? customTz.trim() || "UTC" : timezone;
+  const dirty =
+    household !== undefined &&
+    (name.trim() !== household.name || effectiveTz !== household.timezone);
 
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      const res = await api.PATCH("/household", {
-        body: {
-          name: name.trim(),
-          timezone: effectiveTz,
-        },
-      });
-      return unwrapData(res);
-    },
+  const save = useMutation({
+    mutationFn: async () =>
+      unwrapData(
+        await api.PATCH("/household", {
+          body: { name: name.trim(), timezone: effectiveTz },
+        }),
+      ),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.household }),
         queryClient.invalidateQueries({ queryKey: ["tasks"] }),
       ]);
-      pushToast({ title: "Saved household settings" });
+      pushToast({ title: "Household saved" }, 2500);
     },
-    onError: (err) => {
-      pushToast({
-        title: "Could not save household settings",
-        description: getErrorMessage(err),
-        tone: "error",
-      });
-    },
+    onError: fail("Could not save household"),
   });
 
-  const tzOptions = [
-    ...COMMON_TIMEZONES.map((tz) => ({ value: tz, label: tz })),
-    { value: "__custom__", label: "Other IANA timezone…" },
-  ];
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!name.trim()) return;
-    saveMutation.mutate();
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (name.trim()) save.mutate();
   };
 
   return (
-    <section className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--shadow-sm)] sm:p-6">
-      <h2 className="font-display text-xl font-medium text-ink">Household</h2>
-      <p className="mt-1 text-xs text-ink-muted">
-        All recurrence dates, active seasons, and quiet-hour rollovers run in
-        this civil timezone.
-      </p>
-
-      <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Household name" htmlFor="settings-hh-name">
-            <Input
-              id="settings-hh-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-          </Field>
-          <Field label="IANA timezone" htmlFor="settings-hh-tz">
-            <Select
-              id="settings-hh-tz"
-              value={timezone}
-              onValueChange={setTimezone}
-              options={tzOptions}
-            />
-          </Field>
-        </div>
-
+    <Section
+      id="household"
+      title="Household"
+      description="Every date, season and day rollover runs in this timezone."
+    >
+      <form onSubmit={submit} className="flex max-w-md flex-col gap-3">
+        <Field label="Name" htmlFor="hh-name">
+          <Input
+            id="hh-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Field>
+        <Field label="Timezone" htmlFor="hh-tz">
+          <Select
+            id="hh-tz"
+            value={timezone}
+            onValueChange={setTimezone}
+            options={[
+              ...COMMON_TIMEZONES.map((tz) => ({ value: tz, label: tz })),
+              { value: "__custom__", label: "Other IANA timezone…" },
+            ]}
+          />
+        </Field>
         {timezone === "__custom__" && (
-          <Field label="Custom timezone" htmlFor="settings-hh-custom-tz">
+          <Field label="IANA timezone" htmlFor="hh-custom-tz">
             <Input
-              id="settings-hh-custom-tz"
+              id="hh-custom-tz"
               value={customTz}
               onChange={(e) => setCustomTz(e.target.value)}
               placeholder="America/New_York"
-              required
             />
           </Field>
         )}
-
-        <div className="flex justify-end">
+        <div>
           <Button
             type="submit"
             variant="primary"
-            disabled={saveMutation.isPending || !name.trim()}
+            disabled={!dirty || save.isPending}
           >
-            {saveMutation.isPending ? "Saving…" : "Save household"}
+            {save.isPending ? "Saving…" : "Save"}
           </Button>
         </div>
       </form>
-    </section>
+    </Section>
+  );
+}
+
+function AwaySection() {
+  const queryClient = useQueryClient();
+  const fail = useFailToast();
+  const periods = useAwayPeriods().data ?? [];
+  const today = todayPlainDate();
+  const [label, setLabel] = useState("");
+  const [start, setStart] = useState(today);
+  const [end, setEnd] = useState(addDaysPlainDate(today, 5));
+  const [editing, setEditing] = useState<AwayPeriod | null>(null);
+
+  const invalidate = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.awayPeriods }),
+      queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.areas }),
+    ]);
+
+  const create = useMutation({
+    mutationFn: async () =>
+      unwrapData(
+        await api.POST("/away-periods", {
+          body: { label: label.trim(), startDate: start, endDate: end },
+        }),
+      ),
+    onSuccess: async () => {
+      await invalidate();
+      setLabel("");
+    },
+    onError: fail("Could not add away period"),
+  });
+
+  const remove = useMutation({
+    mutationFn: async (period: AwayPeriod) =>
+      unwrapVoid(
+        await api.DELETE("/away-periods/{id}", {
+          params: { path: { id: period.id } },
+        }),
+      ),
+    onSuccess: invalidate,
+    onError: fail("Could not delete away period"),
+  });
+
+  const sorted = [...periods].sort((a, b) =>
+    b.startDate.localeCompare(a.startDate),
+  );
+
+  return (
+    <Section
+      id="away"
+      title="Away periods"
+      description="Floating chores pause while you're away; tasks set to keep going stay on schedule."
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (label.trim() && start && end) create.mutate();
+        }}
+        className="flex flex-wrap items-end gap-2"
+      >
+        <Field label="Label" htmlFor="away-label" className="min-w-40 flex-1">
+          <Input
+            id="away-label"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="Winter trip"
+          />
+        </Field>
+        <Field label="From" htmlFor="away-start">
+          <Input
+            id="away-start"
+            type="date"
+            value={start}
+            onChange={(e) => {
+              setStart(e.target.value);
+              if (end < e.target.value) setEnd(e.target.value);
+            }}
+            className="w-36"
+          />
+        </Field>
+        <Field label="To" htmlFor="away-end">
+          <Input
+            id="away-end"
+            type="date"
+            min={start}
+            value={end}
+            onChange={(e) => setEnd(e.target.value)}
+            className="w-36"
+          />
+        </Field>
+        <Button
+          type="submit"
+          variant="secondary"
+          disabled={!label.trim() || create.isPending}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Add
+        </Button>
+      </form>
+
+      {sorted.length > 0 && (
+        <ul className="mt-4 divide-y divide-border border-y border-border">
+          {sorted.map((period) => {
+            const active = isAwayPeriodActive(period);
+            const upcoming = isAwayPeriodUpcoming(period);
+            return (
+              <li
+                key={period.id}
+                className="group flex h-10 items-center gap-3 text-[13px]"
+              >
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                    active
+                      ? "bg-sage"
+                      : upcoming
+                        ? "bg-ochre"
+                        : "bg-border-strong",
+                  )}
+                />
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate",
+                    active ? "text-ink" : "text-ink-muted",
+                  )}
+                >
+                  {period.label}
+                  {active && (
+                    <span className="ml-2 text-xs text-sage">Active</span>
+                  )}
+                </span>
+                <span className="shrink-0 text-xs text-ink-faint tabular-nums">
+                  {formatPlainDateLong(period.startDate)} –{" "}
+                  {formatPlainDateLong(period.endDate)}
+                </span>
+                <span className="flex shrink-0 gap-0.5 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Edit ${period.label}`}
+                    onClick={() => setEditing(period)}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Delete ${period.label}`}
+                    onClick={() => remove.mutate(period)}
+                    className="hover:text-terracotta"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {editing && (
+        <AwayEditDialog
+          period={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => void invalidate()}
+        />
+      )}
+    </Section>
+  );
+}
+
+function AwayEditDialog({
+  period,
+  onClose,
+  onSaved,
+}: {
+  period: AwayPeriod;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const fail = useFailToast();
+  const [label, setLabel] = useState(period.label);
+  const [start, setStart] = useState(period.startDate);
+  const [end, setEnd] = useState(period.endDate);
+  const save = useMutation({
+    mutationFn: async () =>
+      unwrapData(
+        await api.PATCH("/away-periods/{id}", {
+          params: { path: { id: period.id } },
+          body: { label: label.trim(), startDate: start, endDate: end },
+        }),
+      ),
+    onSuccess: () => {
+      onSaved();
+      onClose();
+    },
+    onError: fail("Could not save away period"),
+  });
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        size="sm"
+        title="Edit away period"
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!label.trim() || save.isPending}
+              onClick={() => save.mutate()}
+            >
+              Save
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <Field label="Label" htmlFor="edit-away-label">
+            <Input
+              id="edit-away-label"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="From" htmlFor="edit-away-start">
+              <Input
+                id="edit-away-start"
+                type="date"
+                value={start}
+                onChange={(e) => setStart(e.target.value)}
+              />
+            </Field>
+            <Field label="To" htmlFor="edit-away-end">
+              <Input
+                id="edit-away-end"
+                type="date"
+                min={start}
+                value={end}
+                onChange={(e) => setEnd(e.target.value)}
+              />
+            </Field>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ColorPicker({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (hex: string) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {AREA_COLOR_SWATCHES.map((s) => (
+        <button
+          key={s.hex}
+          type="button"
+          aria-label={s.name}
+          aria-pressed={value === s.hex}
+          onClick={() => onChange(s.hex)}
+          className={cn(
+            "h-6 w-6 rounded-full",
+            value === s.hex &&
+              "ring-2 ring-ink ring-offset-2 ring-offset-surface",
+          )}
+          style={{ backgroundColor: s.hex }}
+        />
+      ))}
+    </div>
   );
 }
 
 function MembersSection() {
   const queryClient = useQueryClient();
-  const { pushToast } = useToast();
+  const fail = useFailToast();
+  const currentUserId = useAuthStatus().data?.user?.id;
+  const users = useUsers().data ?? [];
+  const [editing, setEditing] = useState<User | "new" | null>(null);
 
-  const authQuery = useQuery({
-    queryKey: queryKeys.authStatus,
-    queryFn: async () => unwrapData(await api.GET("/auth/status")),
-    staleTime: 60_000,
+  const remove = useMutation({
+    mutationFn: async (user: User) =>
+      unwrapVoid(
+        await api.DELETE("/users/{id}", { params: { path: { id: user.id } } }),
+      ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.users }),
+    onError: fail("Could not remove member"),
   });
-
-  const usersQuery = useQuery({
-    queryKey: queryKeys.users,
-    queryFn: async () => unwrapData(await api.GET("/users")),
-  });
-
-  const [adding, setAdding] = useState(false);
-  const [newUsername, setNewUsername] = useState("");
-  const [newDisplayName, setNewDisplayName] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [newColor, setNewColor] = useState(
-    AREA_COLOR_SWATCHES[2]?.hex ?? "#b57b24",
-  );
-  const [newIsAdmin, setNewIsAdmin] = useState(false);
-
-  const [editing, setEditing] = useState<User | null>(null);
-  const [editDisplayName, setEditDisplayName] = useState("");
-  const [editColor, setEditColor] = useState("#2d5a47");
-  const [editPassword, setEditPassword] = useState("");
-
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      const res = await api.POST("/users", {
-        body: {
-          username: newUsername.trim(),
-          displayName: newDisplayName.trim(),
-          password: newPassword || undefined,
-          accentColor: newColor,
-          isAdmin: newIsAdmin,
-        },
-      });
-      return unwrapData(res);
-    },
-    onSuccess: async (created) => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.users });
-      pushToast({ title: `Added ${created.displayName}` });
-      setNewUsername("");
-      setNewDisplayName("");
-      setNewPassword("");
-      setNewIsAdmin(false);
-      setAdding(false);
-    },
-    onError: (err) => {
-      pushToast({
-        title: "Could not add member",
-        description: getErrorMessage(err),
-        tone: "error",
-      });
-    },
-  });
-
-  const updateMutation = useMutation({
-    mutationFn: async (userId: string) => {
-      const res = await api.PATCH("/users/{id}", {
-        params: { path: { id: userId } },
-        body: {
-          displayName: editDisplayName.trim(),
-          accentColor: editColor,
-          password: editPassword.trim() ? editPassword : undefined,
-        },
-      });
-      return unwrapData(res);
-    },
-    onSuccess: async (updated) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.users }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.authStatus }),
-      ]);
-      pushToast({ title: `Updated ${updated.displayName}` });
-      setEditing(null);
-      setEditPassword("");
-    },
-    onError: (err) => {
-      pushToast({
-        title: "Could not update member",
-        description: getErrorMessage(err),
-        tone: "error",
-      });
-    },
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: async (user: User) => {
-      const res = await api.DELETE("/users/{id}", {
-        params: { path: { id: user.id } },
-      });
-      unwrapVoid(res);
-      return user;
-    },
-    onSuccess: async (user) => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.users });
-      pushToast({ title: `Removed ${user.displayName}` });
-    },
-    onError: (err) => {
-      pushToast({
-        title: "Could not remove member",
-        description: getErrorMessage(err),
-        tone: "error",
-      });
-    },
-  });
-
-  const currentUserId = authQuery.data?.user?.id;
-  const users = usersQuery.data ?? [];
 
   return (
-    <section className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--shadow-sm)] sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="font-display text-xl font-medium text-ink">Members</h2>
-          <p className="mt-0.5 text-xs text-ink-muted">
-            Everyone in the household can pitch in on any chore; rotation
-            handles turns automatically.
-          </p>
-        </div>
-        {!adding && (
-          <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
-            <UserPlus className="h-3.5 w-3.5" />
-            Add member
-          </Button>
-        )}
-      </div>
-
-      {adding && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!newUsername.trim() || !newDisplayName.trim()) return;
-            createMutation.mutate();
-          }}
-          className="mt-4 flex flex-col gap-3.5 rounded-xl border border-border-strong bg-canvas p-4"
-        >
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Display name" htmlFor="new-member-display">
-              <Input
-                id="new-member-display"
-                value={newDisplayName}
-                onChange={(e) => setNewDisplayName(e.target.value)}
-                placeholder="Sam"
-                required
-              />
-            </Field>
-            <Field label="Username" htmlFor="new-member-user">
-              <Input
-                id="new-member-user"
-                value={newUsername}
-                onChange={(e) => setNewUsername(e.target.value)}
-                placeholder="sam"
-                required
-              />
-            </Field>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field
-              label="Password (optional for SSO)"
-              htmlFor="new-member-pass"
-            >
-              <Input
-                id="new-member-pass"
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                autoComplete="new-password"
-              />
-            </Field>
-            <Field label="Accent color">
-              <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
-                {AREA_COLOR_SWATCHES.map((s) => (
-                  <button
-                    key={s.hex}
-                    type="button"
-                    onClick={() => setNewColor(s.hex)}
-                    className={`h-6.5 w-6.5 rounded-full ${
-                      newColor === s.hex
-                        ? "ring-2 ring-ink ring-offset-2 ring-offset-canvas"
-                        : ""
-                    }`}
-                    style={{ backgroundColor: s.hex }}
-                    aria-label={s.name}
-                  />
-                ))}
-              </div>
-            </Field>
-          </div>
-          <div className="flex items-center justify-between pt-1">
-            <label className="flex items-center gap-2.5 text-xs font-medium text-ink-muted">
-              <Switch
-                checked={newIsAdmin}
-                onCheckedChange={setNewIsAdmin}
-                ariaLabel="Admin privileges"
-              />
-              Admin account
-            </label>
-            <div className="flex gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setAdding(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                disabled={createMutation.isPending}
-              >
-                Add member
-              </Button>
-            </div>
-          </div>
-        </form>
-      )}
-
-      <ul className="mt-4 divide-y divide-border overflow-hidden rounded-xl border border-border bg-canvas">
+    <Section
+      id="members"
+      title="Members"
+      description="Anyone can pitch in on any task. Disabled members keep their history but can't sign in."
+    >
+      <ul className="divide-y divide-border border-y border-border">
         {users.map((user) => {
           const isMe = user.id === currentUserId;
-          const isEditing = editing?.id === user.id;
-
-          if (isEditing) {
-            return (
-              <li key={user.id} className="p-4">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!editDisplayName.trim()) return;
-                    updateMutation.mutate(user.id);
-                  }}
-                  className="flex flex-col gap-3"
-                >
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <Field label="Display name">
-                      <Input
-                        value={editDisplayName}
-                        onChange={(e) => setEditDisplayName(e.target.value)}
-                        required
-                      />
-                    </Field>
-                    <Field label="New password (leave blank to keep)">
-                      <Input
-                        type="password"
-                        value={editPassword}
-                        onChange={(e) => setEditPassword(e.target.value)}
-                        autoComplete="new-password"
-                      />
-                    </Field>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap gap-1.5">
-                      {AREA_COLOR_SWATCHES.map((s) => (
-                        <button
-                          key={s.hex}
-                          type="button"
-                          onClick={() => setEditColor(s.hex)}
-                          className={`h-6 w-6 rounded-full ${
-                            editColor === s.hex
-                              ? "ring-2 ring-ink ring-offset-2 ring-offset-canvas"
-                              : ""
-                          }`}
-                          style={{ backgroundColor: s.hex }}
-                          aria-label={s.name}
-                        />
-                      ))}
-                    </div>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setEditing(null)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="sm"
-                        disabled={updateMutation.isPending}
-                      >
-                        Save
-                      </Button>
-                    </div>
-                  </div>
-                </form>
-              </li>
-            );
-          }
-
           return (
             <li
               key={user.id}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              className="group flex h-12 items-center gap-3 text-[13px]"
             >
-              <div className="flex items-center gap-3">
-                <span
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-                  style={{ backgroundColor: user.accentColor }}
+              <span
+                className={cn(
+                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white",
+                  user.disabled && "opacity-40",
+                )}
+                style={{ backgroundColor: user.accentColor }}
+              >
+                {user.displayName.slice(0, 1).toUpperCase()}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p
+                  className={cn(
+                    "flex items-center gap-1.5 truncate font-medium",
+                    user.disabled ? "text-ink-faint" : "text-ink",
+                  )}
                 >
-                  {user.displayName.slice(0, 1).toUpperCase()}
-                </span>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-ink">
-                      {user.displayName}
-                    </span>
-                    {isMe && <Badge tone="accent">You</Badge>}
-                    {user.isAdmin && <Badge tone="neutral">Admin</Badge>}
-                  </div>
-                  <p className="font-mono text-xs text-ink-faint">
-                    @{user.username}
-                  </p>
-                </div>
+                  {user.displayName}
+                  {isMe && <Badge tone="accent">You</Badge>}
+                  {user.isAdmin && <Badge>Admin</Badge>}
+                  {user.disabled && <Badge tone="stone">Disabled</Badge>}
+                </p>
+                <p className="truncate text-xs text-ink-faint">
+                  <span className="font-mono">@{user.username}</span>
+                  {user.email && <span> · {user.email}</span>}
+                </p>
               </div>
-
-              <div className="flex items-center gap-1">
+              <span className="flex shrink-0 gap-0.5 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
                 <Button
                   variant="ghost"
-                  size="icon"
+                  size="icon-sm"
                   aria-label={`Edit ${user.displayName}`}
-                  onClick={() => {
-                    setEditing(user);
-                    setEditDisplayName(user.displayName);
-                    setEditColor(user.accentColor);
-                    setEditPassword("");
-                  }}
+                  onClick={() => setEditing(user)}
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>
                 {!isMe && (
                   <Button
                     variant="ghost"
-                    size="icon"
+                    size="icon-sm"
                     aria-label={`Remove ${user.displayName}`}
-                    disabled={deleteMutation.isPending}
-                    onClick={() => deleteMutation.mutate(user)}
-                    className="text-terracotta hover:bg-terracotta-soft hover:text-terracotta"
+                    onClick={() => remove.mutate(user)}
+                    className="hover:text-terracotta"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 )}
-              </div>
+              </span>
             </li>
           );
         })}
       </ul>
-    </section>
+      <Button
+        variant="secondary"
+        size="sm"
+        className="mt-3"
+        onClick={() => setEditing("new")}
+      >
+        <UserPlus className="h-3.5 w-3.5" />
+        Add member
+      </Button>
+      {editing && (
+        <MemberDialog
+          user={editing === "new" ? null : editing}
+          isMe={editing !== "new" && editing.id === currentUserId}
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </Section>
+  );
+}
+
+function MemberDialog({
+  user,
+  isMe,
+  onClose,
+}: {
+  user: User | null;
+  isMe: boolean;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+  const fail = useFailToast();
+  const [username, setUsername] = useState(user?.username ?? "");
+  const [displayName, setDisplayName] = useState(user?.displayName ?? "");
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [password, setPassword] = useState("");
+  const [color, setColor] = useState(
+    user?.accentColor ?? AREA_COLOR_SWATCHES[2]?.hex ?? "#b57b24",
+  );
+  const [disabled, setDisabled] = useState(user?.disabled ?? false);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const emailValue = email.trim() ? email.trim() : null;
+      if (user) {
+        return unwrapData(
+          await api.PATCH("/users/{id}", {
+            params: { path: { id: user.id } },
+            body: {
+              username: username.trim(),
+              displayName: displayName.trim(),
+              email: emailValue,
+              accentColor: color,
+              disabled,
+              password: password ? password : undefined,
+            },
+          }),
+        );
+      }
+      return unwrapData(
+        await api.POST("/users", {
+          body: {
+            username: username.trim(),
+            displayName: displayName.trim(),
+            email: emailValue,
+            password: password ? password : undefined,
+            accentColor: color,
+            isAdmin,
+          },
+        }),
+      );
+    },
+    onSuccess: async (saved) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.users }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.authStatus }),
+      ]);
+      pushToast(
+        {
+          title: user
+            ? `Saved ${saved.displayName}`
+            : `Added ${saved.displayName}`,
+        },
+        2500,
+      );
+      onClose();
+    },
+    onError: fail(user ? "Could not save member" : "Could not add member"),
+  });
+
+  const valid = username.trim().length > 0 && displayName.trim().length > 0;
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        size="md"
+        title={user ? `Edit ${user.displayName}` : "Add member"}
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              form="member-form"
+              disabled={!valid || save.isPending}
+            >
+              {user ? "Save" : "Add member"}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="member-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid) save.mutate();
+          }}
+          className="flex flex-col gap-3"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Display name" htmlFor="m-display">
+              <Input
+                id="m-display"
+                autoFocus
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+              />
+            </Field>
+            <Field label="Username" htmlFor="m-username">
+              <Input
+                id="m-username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="font-mono"
+                autoCapitalize="none"
+                spellCheck={false}
+              />
+            </Field>
+          </div>
+          <Field
+            label="Email"
+            htmlFor="m-email"
+            hint="Used to match sign-ins from your identity provider."
+          >
+            <Input
+              id="m-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </Field>
+          <Field
+            label={user ? "New password" : "Password"}
+            htmlFor="m-password"
+            hint={
+              user
+                ? "Leave blank to keep the current password."
+                : "Optional when signing in through SSO."
+            }
+          >
+            <Input
+              id="m-password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </Field>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-ink-muted">Colour</span>
+            <ColorPicker value={color} onChange={setColor} />
+          </div>
+          {user && !isMe && (
+            <label className="flex items-center justify-between gap-3 text-[13px] text-ink">
+              <span>
+                Disabled
+                <span className="block text-xs text-ink-faint">
+                  Can't sign in; sessions and API tokens are blocked.
+                </span>
+              </span>
+              <Switch
+                checked={disabled}
+                onCheckedChange={setDisabled}
+                ariaLabel="Disabled"
+              />
+            </label>
+          )}
+          {!user && (
+            <label className="flex items-center justify-between gap-3 text-[13px] text-ink">
+              Admin
+              <Switch
+                checked={isAdmin}
+                onCheckedChange={setIsAdmin}
+                ariaLabel="Admin"
+              />
+            </label>
+          )}
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
 function TokensSection() {
   const queryClient = useQueryClient();
+  const fail = useFailToast();
   const { pushToast } = useToast();
-
-  const [tokenName, setTokenName] = useState("");
-  const [newlyCreated, setNewlyCreated] = useState<CreatedApiToken | null>(
-    null,
-  );
+  const [name, setName] = useState("");
+  const [created, setCreated] = useState<CreatedApiToken | null>(null);
   const [copied, setCopied] = useState(false);
-
-  const tokensQuery = useQuery({
+  const tokens = useQuery({
     queryKey: queryKeys.tokens,
     queryFn: async () => unwrapData(await api.GET("/tokens")),
   });
 
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      const res = await api.POST("/tokens", {
-        body: { name: tokenName.trim() },
-      });
-      return unwrapData(res);
-    },
-    onSuccess: async (created) => {
+  const create = useMutation({
+    mutationFn: async () =>
+      unwrapData(await api.POST("/tokens", { body: { name: name.trim() } })),
+    onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
-      setNewlyCreated(created);
+      setCreated(result);
       setCopied(false);
-      setTokenName("");
-      pushToast({ title: `Created token “${created.token.name}”` });
+      setName("");
     },
-    onError: (err) => {
-      pushToast({
-        title: "Could not create token",
-        description: getErrorMessage(err),
-        tone: "error",
-      });
-    },
+    onError: fail("Could not create token"),
   });
 
-  const revokeMutation = useMutation({
-    mutationFn: async (tokenId: string) => {
-      const res = await api.DELETE("/tokens/{id}", {
-        params: { path: { id: tokenId } },
-      });
-      unwrapVoid(res);
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
-      pushToast({ title: "Revoked API token" });
-    },
-    onError: (err) => {
-      pushToast({
-        title: "Could not revoke token",
-        description: getErrorMessage(err),
-        tone: "error",
-      });
-    },
+  const revoke = useMutation({
+    mutationFn: async (id: string) =>
+      unwrapVoid(
+        await api.DELETE("/tokens/{id}", { params: { path: { id } } }),
+      ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.tokens }),
+    onError: fail("Could not revoke token"),
   });
 
-  const handleCopy = async (value: string) => {
+  const copy = async (value: string) => {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
-      pushToast({ title: "Copied token to clipboard" });
     } catch {
       pushToast({
         title: "Copy failed",
-        description: "Select and copy the token manually.",
+        description: "Select the token and copy it manually.",
         tone: "error",
       });
     }
   };
 
-  const tokens = tokensQuery.data ?? [];
-
   return (
-    <section className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--shadow-sm)] sm:p-6">
-      <div className="flex items-center gap-2">
-        <KeyRound className="h-4.5 w-4.5 text-accent" />
-        <h2 className="font-display text-xl font-medium text-ink">
-          API & Widget tokens
-        </h2>
-      </div>
-      <p className="mt-1 text-xs text-ink-muted">
-        Bearer tokens for Home Screen widgets, `horoctl`, or smart-home
-        automations.
-      </p>
-
+    <Section
+      id="tokens"
+      title="API tokens"
+      description="Bearer tokens for widgets, horoctl and home automations."
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!tokenName.trim()) return;
-          createMutation.mutate();
+          if (name.trim()) create.mutate();
         }}
-        className="mt-4 flex flex-wrap items-end gap-2.5"
+        className="flex max-w-md gap-2"
       >
-        <Field
-          label="Token label"
-          htmlFor="new-token-name"
-          className="min-w-48 flex-1"
-        >
-          <Input
-            id="new-token-name"
-            value={tokenName}
-            onChange={(e) => setTokenName(e.target.value)}
-            placeholder="iPhone widget, horoctl on laptop…"
-            required
-          />
-        </Field>
+        <Input
+          aria-label="Token name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="iPhone widget"
+        />
         <Button
           type="submit"
-          variant="primary"
-          disabled={createMutation.isPending || !tokenName.trim()}
+          variant="secondary"
+          disabled={!name.trim() || create.isPending}
         >
-          <Plus className="h-4 w-4" />
-          Generate token
+          <Plus className="h-3.5 w-3.5" />
+          Create
         </Button>
       </form>
 
-      {newlyCreated && (
-        <div className="mt-4 rounded-xl border border-sage/40 bg-sage-soft p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-sage">
-              Save this token now — it will only be shown once.
+      {created && (
+        <div className="mt-3 rounded-md border border-sage/40 bg-sage-soft px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-sage">
+              Copy this token now. It won't be shown again.
             </p>
             <Button
-              variant="primary"
-              size="sm"
-              onClick={() => void handleCopy(newlyCreated.plaintext)}
+              variant="ghost"
+              size="xs"
+              onClick={() => void copy(created.plaintext)}
             >
               {copied ? (
-                <Check className="h-3.5 w-3.5" />
+                <Check className="h-3 w-3" />
               ) : (
-                <Copy className="h-3.5 w-3.5" />
+                <Copy className="h-3 w-3" />
               )}
-              {copied ? "Copied" : "Copy token"}
+              {copied ? "Copied" : "Copy"}
             </Button>
           </div>
-          <code className="mt-2 block overflow-x-auto rounded-lg border border-border bg-surface px-3 py-2 font-mono text-xs text-ink select-all">
-            {newlyCreated.plaintext}
+          <code className="mt-1.5 block overflow-x-auto font-mono text-xs text-ink select-all">
+            {created.plaintext}
           </code>
         </div>
       )}
 
-      {tokens.length > 0 && (
-        <ul className="mt-4 divide-y divide-border overflow-hidden rounded-xl border border-border bg-canvas">
-          {tokens.map((tok) => (
+      {(tokens.data ?? []).length > 0 && (
+        <ul className="mt-4 divide-y divide-border border-y border-border">
+          {(tokens.data ?? []).map((tok) => (
             <li
               key={tok.id}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
+              className="group flex h-11 items-center gap-3 text-[13px]"
             >
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium text-ink">
-                    {tok.name}
-                  </span>
-                  <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
-                    {tok.prefix}…
-                  </span>
-                </div>
-                <p className="mt-0.5 text-ink-faint">
-                  Created {formatTimestamp(tok.createdAt)}
-                  {tok.lastUsedAt
-                    ? ` — last used ${formatRelativeTime(tok.lastUsedAt)}`
-                    : " — never used"}
-                </p>
-              </div>
+              <span className="min-w-0 flex-1 truncate text-ink">
+                {tok.name}
+              </span>
+              <code className="shrink-0 font-mono text-[11px] text-ink-faint">
+                {tok.prefix}…
+              </code>
+              <span
+                className="hidden shrink-0 text-xs text-ink-faint sm:inline"
+                title={formatTimestamp(tok.createdAt)}
+              >
+                {tok.lastUsedAt
+                  ? `used ${formatRelativeTime(tok.lastUsedAt)}`
+                  : "never used"}
+              </span>
               <Button
                 variant="ghost"
-                size="sm"
-                disabled={revokeMutation.isPending}
-                onClick={() => revokeMutation.mutate(tok.id)}
-                className="text-terracotta hover:bg-terracotta-soft hover:text-terracotta"
+                size="xs"
+                onClick={() => revoke.mutate(tok.id)}
+                className="hover:text-terracotta md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
               >
-                <Trash2 className="h-3.5 w-3.5" />
                 Revoke
               </Button>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Section>
   );
 }
 
-function AppearanceAndSessionSection() {
+function AppearanceSection() {
   const queryClient = useQueryClient();
+  const fail = useFailToast();
   const { preference, setPreference } = useTheme();
-  const { pushToast } = useToast();
-
-  const logoutMutation = useMutation({
+  const logout = useMutation({
     mutationFn: async () => {
       await api.POST("/auth/logout");
     },
@@ -735,74 +924,60 @@ function AppearanceAndSessionSection() {
       await queryClient.invalidateQueries({ queryKey: queryKeys.authStatus });
       queryClient.clear();
     },
-    onError: (err) => {
-      pushToast({
-        title: "Could not sign out",
-        description: getErrorMessage(err),
-        tone: "error",
-      });
-    },
+    onError: fail("Could not sign out"),
   });
 
-  const themes: ReadonlyArray<{
-    value: ThemePreference;
-    label: string;
-    icon: typeof Sun;
-  }> = [
-    { value: "system", label: "System", icon: Monitor },
-    { value: "light", label: "Light paper", icon: Sun },
-    { value: "dark", label: "Dark espresso", icon: Moon },
-  ];
-
   return (
-    <section className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--shadow-sm)] sm:p-6">
-      <h2 className="font-display text-xl font-medium text-ink">
-        Appearance & session
-      </h2>
-
-      <div className="mt-4">
-        <p className="mb-2 text-xs font-medium text-ink-muted">
-          Theme preference
-        </p>
-        <div className="grid grid-cols-3 gap-2">
-          {themes.map((item) => {
-            const Icon = item.icon;
-            const active = preference === item.value;
-            return (
-              <button
-                key={item.value}
-                type="button"
-                onClick={() => setPreference(item.value)}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${
-                  active
-                    ? "border-accent bg-accent-soft text-accent"
-                    : "border-border bg-canvas text-ink-muted hover:border-border-strong hover:text-ink"
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="mt-6 flex items-center justify-between border-t border-border pt-5">
-        <div>
-          <p className="text-sm font-medium text-ink">Sign out</p>
-          <p className="text-xs text-ink-faint">
-            End your current session on this browser.
-          </p>
-        </div>
+    <Section
+      id="appearance"
+      title="Appearance & session"
+      description="Theme for this browser, and signing out."
+    >
+      <div className="flex flex-col items-start gap-4">
+        <Segmented<ThemePreference>
+          ariaLabel="Theme"
+          value={preference}
+          onChange={setPreference}
+          options={[
+            {
+              value: "system",
+              label: (
+                <>
+                  <Monitor className="h-3.5 w-3.5" />
+                  System
+                </>
+              ),
+            },
+            {
+              value: "light",
+              label: (
+                <>
+                  <Sun className="h-3.5 w-3.5" />
+                  Linen
+                </>
+              ),
+            },
+            {
+              value: "dark",
+              label: (
+                <>
+                  <Moon className="h-3.5 w-3.5" />
+                  Espresso
+                </>
+              ),
+            },
+          ]}
+        />
         <Button
           variant="danger"
-          disabled={logoutMutation.isPending}
-          onClick={() => logoutMutation.mutate()}
+          size="sm"
+          disabled={logout.isPending}
+          onClick={() => logout.mutate()}
         >
-          <LogOut className="h-4 w-4" />
-          {logoutMutation.isPending ? "Signing out…" : "Sign out"}
+          <LogOut className="h-3.5 w-3.5" />
+          {logout.isPending ? "Signing out…" : "Sign out"}
         </Button>
       </div>
-    </section>
+    </Section>
   );
 }

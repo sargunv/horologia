@@ -17,6 +17,8 @@ export function Select({
   id,
   className,
   disabled,
+  ariaLabel,
+  size = "md",
 }: {
   value: string;
   onValueChange: (value: string) => void;
@@ -25,6 +27,8 @@ export function Select({
   id?: string;
   className?: string;
   disabled?: boolean;
+  ariaLabel?: string;
+  size?: "sm" | "md";
 }) {
   return (
     <RadixSelect.Root
@@ -34,28 +38,32 @@ export function Select({
     >
       <RadixSelect.Trigger
         id={id}
+        aria-label={ariaLabel}
         className={cn(
-          "inline-flex h-9.5 w-full items-center justify-between gap-2 rounded-xl border border-border-strong bg-surface px-3 text-left text-sm text-ink transition-colors hover:border-ink-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50",
+          "inline-flex w-full items-center justify-between gap-2 rounded-md border border-border-strong bg-surface text-left text-ink transition-colors hover:border-ink-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15 disabled:opacity-50",
+          size === "sm" ? "h-7 px-2 text-[13px]" : "h-8 px-2.5 text-sm",
           className,
         )}
       >
-        <RadixSelect.Value placeholder={placeholder} />
+        <span className="truncate">
+          <RadixSelect.Value placeholder={placeholder} />
+        </span>
         <RadixSelect.Icon asChild>
-          <ChevronDown className="h-4 w-4 shrink-0 text-ink-faint" />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-faint" />
         </RadixSelect.Icon>
       </RadixSelect.Trigger>
       <RadixSelect.Portal>
         <RadixSelect.Content
           position="popper"
-          sideOffset={6}
-          className="z-50 max-h-64 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-xl border border-border-strong bg-surface p-1 shadow-[var(--shadow-md)]"
+          sideOffset={4}
+          className="z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-md border border-border-strong bg-surface p-1 shadow-[var(--shadow-pop)]"
         >
-          <RadixSelect.Viewport className="flex flex-col gap-0.5">
+          <RadixSelect.Viewport>
             {options.map((opt) => (
               <RadixSelect.Item
                 key={opt.value}
                 value={opt.value}
-                className="relative flex cursor-pointer select-none items-center justify-between gap-2 rounded-lg py-1.5 pr-8 pl-2.5 text-sm text-ink outline-none data-[highlighted]:bg-subtle"
+                className="relative flex cursor-pointer items-center justify-between gap-2 rounded-[4px] py-1.5 pr-7 pl-2 text-[13px] text-ink outline-none select-none data-[highlighted]:bg-subtle"
               >
                 <div className="min-w-0">
                   <RadixSelect.ItemText>{opt.label}</RadixSelect.ItemText>
@@ -63,8 +71,8 @@ export function Select({
                     <p className="text-xs text-ink-faint">{opt.description}</p>
                   )}
                 </div>
-                <RadixSelect.ItemIndicator className="absolute right-2.5 inline-flex items-center text-accent">
-                  <Check className="h-4 w-4" />
+                <RadixSelect.ItemIndicator className="absolute right-2 inline-flex items-center text-accent">
+                  <Check className="h-3.5 w-3.5" />
                 </RadixSelect.ItemIndicator>
               </RadixSelect.Item>
             ))}

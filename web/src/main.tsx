@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import { ThemeProvider } from "./lib/theme";
 import { ToastProvider } from "./lib/toast";
+import { ViewProvider } from "./lib/view";
 import { router } from "./router";
 import { TooltipProvider } from "./ui/Tooltip";
 
@@ -27,7 +28,9 @@ if (root) {
         <QueryClientProvider client={queryClient}>
           <TooltipProvider>
             <ToastProvider>
-              <RouterProvider router={router} />
+              <ViewProvider>
+                <RouterProvider router={router} />
+              </ViewProvider>
             </ToastProvider>
           </TooltipProvider>
         </QueryClientProvider>

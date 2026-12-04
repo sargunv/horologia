@@ -60,3 +60,48 @@ export function computeLineDiff(before: string, after: string): DiffLine[] {
 
   return lines;
 }
+
+/** What the change gutter draws, by 1-based line number in the buffer. */
+export interface LineMarks {
+  added: ReadonlySet<number>;
+  modified: ReadonlySet<number>;
+  /** Lines after which saved lines were deleted; 0 means above line 1. */
+  deleted: ReadonlySet<number>;
+}
+
+/**
+ * Line-level change marks for the editor gutter: each run of differing
+ * lines pairs removed with added lines as "modified", leftover additions
+ * as "added", and leftover removals as a deletion after the previous line.
+ */
+export function lineMarks(saved: string, current: string): LineMarks {
+  const added = new Set<number>();
+  const modified = new Set<number>();
+  const deleted = new Set<number>();
+  if (saved === current) return { added, modified, deleted };
+
+  const diff = computeLineDiff(saved, current);
+  let line = 0;
+  let i = 0;
+  while (i < diff.length) {
+    if (diff[i]?.kind === "same") {
+      line += 1;
+      i += 1;
+      continue;
+    }
+    let removed = 0;
+    let inserted = 0;
+    while (i < diff.length && diff[i]?.kind !== "same") {
+      if (diff[i]?.kind === "removed") removed += 1;
+      else inserted += 1;
+      i += 1;
+    }
+    for (let k = 1; k <= inserted; k += 1) {
+      if (k <= removed) modified.add(line + k);
+      else added.add(line + k);
+    }
+    if (removed > inserted) deleted.add(line + inserted);
+    line += inserted;
+  }
+  return { added, modified, deleted };
+}

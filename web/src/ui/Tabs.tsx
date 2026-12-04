@@ -5,6 +5,7 @@ import { cn } from "./cn";
 
 export const Tabs = RadixTabs.Root;
 
+/** Hairline underline tabs. */
 export function TabsList({
   className,
   ...props
@@ -12,7 +13,7 @@ export function TabsList({
   return (
     <RadixTabs.List
       className={cn(
-        "inline-flex items-center gap-1 rounded-xl border border-border bg-subtle p-1",
+        "flex h-10 shrink-0 items-stretch gap-4 border-b border-border px-4",
         className,
       )}
       {...props}
@@ -27,7 +28,7 @@ export function TabsTrigger({
   return (
     <RadixTabs.Trigger
       className={cn(
-        "inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted transition-colors hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-sm)]",
+        "-mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent text-[13px] font-medium text-ink-muted transition-colors hover:text-ink disabled:opacity-40 data-[state=active]:border-ink data-[state=active]:text-ink",
         className,
       )}
       {...props}
@@ -41,7 +42,7 @@ export function TabsContent({
 }: ComponentPropsWithoutRef<typeof RadixTabs.Content>) {
   return (
     <RadixTabs.Content
-      className={cn("mt-4 focus:outline-none", className)}
+      className={cn("focus:outline-none", className)}
       {...props}
     />
   );
