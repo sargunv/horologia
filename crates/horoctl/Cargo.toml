@@ -13,7 +13,6 @@ chrono-tz.workspace = true
 clap.workspace = true
 horologia-core.workspace = true
 horologia-starlark.workspace = true
-horologia-store.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
