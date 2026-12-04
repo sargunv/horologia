@@ -1,6 +1,6 @@
 import type { HorologiaClient } from "@horologia/api-client";
+import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
-import * as Device from "expo-device";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import {
@@ -88,7 +88,7 @@ function extractQueryParam(url: string, name: string): string | null {
 }
 
 function deviceLabel(): string {
-  const name = Device.deviceName?.trim() || Device.modelName?.trim();
+  const name = Constants.deviceName?.trim();
   if (name) return `Mobile · ${name}`;
   return Platform.OS === "ios" ? "Mobile · iPhone" : "Mobile · Android";
 }
