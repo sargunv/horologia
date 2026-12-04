@@ -2,13 +2,18 @@ import { AlignLeft, Check, MoreHorizontal, Pause, Repeat } from "lucide-react";
 import { useState } from "react";
 
 import type { AreaSummary, TaskWithProjection, User } from "../lib/api";
-import { terseDueLabel, todayPlainDate } from "../lib/dates";
+import {
+  formatTimeInTimeZone,
+  terseDueLabel,
+  todayPlainDate,
+} from "../lib/dates";
 import {
   duenessToPercent,
   duenessTone,
   isQuietBucket,
   type DuenessTone,
 } from "../lib/dueness";
+import { useHousehold } from "../lib/queries";
 import type { TaskActions } from "../lib/useTaskActions";
 import { cn } from "../ui/cn";
 import {
@@ -51,11 +56,18 @@ function FreshnessBar({ task }: { task: TaskWithProjection }) {
   );
 }
 
-/** "3d late" in terracotta, "Today" in ochre, otherwise a quiet date. */
+/** "3d late" in terracotta, "Today" in ochre, otherwise a quiet date or time. */
 function DueText({ task }: { task: TaskWithProjection }) {
-  const { bucket, nextDueDate, reason } = task.projection;
+  const householdTz = useHousehold().data?.timezone;
+  const { bucket, nextDueDate, nextDueAt, reason } = task.projection;
   if (bucket === "anytime" || bucket === "completed") return null;
 
+  const today = todayPlainDate(householdTz);
+  const isTimedToday =
+    nextDueAt !== null &&
+    nextDueDate !== null &&
+    nextDueDate.slice(0, 10) === today &&
+    (bucket === "upcoming" || bucket === "due_today");
   const useDate =
     nextDueDate !== null &&
     (bucket === "overdue" ||
@@ -63,9 +75,11 @@ function DueText({ task }: { task: TaskWithProjection }) {
       bucket === "upcoming" ||
       bucket === "scheduled" ||
       bucket === "fresh");
-  const label = useDate
-    ? terseDueLabel(nextDueDate.slice(0, 10), todayPlainDate())
-    : reason;
+  const label = isTimedToday
+    ? formatTimeInTimeZone(nextDueAt, householdTz)
+    : useDate
+      ? terseDueLabel(nextDueDate.slice(0, 10), today)
+      : reason;
 
   return (
     <Tooltip content={reason}>

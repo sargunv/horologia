@@ -76,6 +76,7 @@ pub async fn summary(
                 .get(&task.id)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
+            let mut task = task;
             let projection = project_task(&task, task_events, &away, now, tz);
 
             if scope == WidgetScope::Mine {
@@ -88,6 +89,7 @@ pub async fn summary(
                 }
             }
 
+            task.ownership = horologia_core::effective_ownership(&task, task_events);
             Some(TaskWithProjection { task, projection })
         })
         .collect();

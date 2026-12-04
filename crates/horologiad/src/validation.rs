@@ -1,12 +1,31 @@
 use std::str::FromStr;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use chrono_tz::Tz;
 use horologia_core::{
-    CalendarPattern, DayOfMonth, MissPolicy, MonthDay, Ownership, Schedule, TaskModifiers,
+    CalendarPattern, DayOfMonth, DurationUnit, MissPolicy, MonthDay, Ownership, Schedule,
+    TaskModifiers,
 };
 
 use crate::error::{AppError, AppResult};
+
+const MIN_YEAR: i32 = 1970;
+const MAX_YEAR: i32 = 2200;
+const MAX_DAYS: i32 = 3650;
+const MAX_WEEKS: i32 = 520;
+const MAX_MONTHS: i32 = 120;
+const MAX_YEARS: i32 = 100;
+const MAX_GRACE_HOURS: i32 = 8760;
+
+pub fn validate_date_bounds(field: &str, date: NaiveDate) -> AppResult<()> {
+    if !(MIN_YEAR..=MAX_YEAR).contains(&date.year()) {
+        return Err(AppError::bad_request(
+            "invalid_date",
+            format!("{field} year must be between {MIN_YEAR} and {MAX_YEAR}"),
+        ));
+    }
+    Ok(())
+}
 
 pub fn validate_non_empty(field: &str, value: &str) -> AppResult<()> {
     if value.trim().is_empty() {
@@ -28,6 +47,8 @@ pub fn validate_timezone(tz_str: &str) -> AppResult<Tz> {
 }
 
 pub fn validate_away_dates(start_date: NaiveDate, end_date: NaiveDate) -> AppResult<()> {
+    validate_date_bounds("startDate", start_date)?;
+    validate_date_bounds("endDate", end_date)?;
     if end_date < start_date {
         return Err(AppError::bad_request(
             "invalid_date_range",
@@ -55,12 +76,23 @@ fn validate_month_day(field: &str, md: MonthDay) -> AppResult<()> {
 
 pub fn validate_schedule(schedule: &Schedule) -> AppResult<()> {
     match schedule {
-        Schedule::Once { .. } => Ok(()),
+        Schedule::Once { due } => {
+            if let Some(d) = due {
+                validate_date_bounds("due", *d)?;
+            }
+            Ok(())
+        }
         Schedule::AfterCompletion { interval } => {
-            if interval.count < 1 {
+            let max = match interval.unit {
+                DurationUnit::Days => MAX_DAYS,
+                DurationUnit::Weeks => MAX_WEEKS,
+                DurationUnit::Months => MAX_MONTHS,
+                DurationUnit::Years => MAX_YEARS,
+            };
+            if interval.count < 1 || interval.count > max {
                 return Err(AppError::bad_request(
                     "invalid_schedule",
-                    "interval.count must be at least 1",
+                    format!("interval.count must be between 1 and {max}"),
                 ));
             }
             Ok(())
@@ -70,31 +102,44 @@ pub fn validate_schedule(schedule: &Schedule) -> AppResult<()> {
             miss_policy,
         } => {
             match pattern {
-                CalendarPattern::Daily { every_n_days, .. } => {
-                    if *every_n_days < 1 {
+                CalendarPattern::Daily {
+                    every_n_days,
+                    anchor_date,
+                } => {
+                    if *every_n_days < 1 || *every_n_days > MAX_DAYS {
                         return Err(AppError::bad_request(
                             "invalid_schedule",
-                            "everyNDays must be at least 1",
+                            format!("everyNDays must be between 1 and {MAX_DAYS}"),
                         ));
                     }
+                    if let Some(anchor) = anchor_date {
+                        validate_date_bounds("anchorDate", *anchor)?;
+                    }
                 }
-                CalendarPattern::Weekly { every_n_weeks, .. } => {
-                    if *every_n_weeks < 1 {
+                CalendarPattern::Weekly {
+                    every_n_weeks,
+                    anchor_date,
+                    ..
+                } => {
+                    if *every_n_weeks < 1 || *every_n_weeks > MAX_WEEKS {
                         return Err(AppError::bad_request(
                             "invalid_schedule",
-                            "everyNWeeks must be at least 1",
+                            format!("everyNWeeks must be between 1 and {MAX_WEEKS}"),
                         ));
+                    }
+                    if let Some(anchor) = anchor_date {
+                        validate_date_bounds("anchorDate", *anchor)?;
                     }
                 }
                 CalendarPattern::MonthlyDay {
                     every_n_months,
                     day,
-                    ..
+                    anchor_date,
                 } => {
-                    if *every_n_months < 1 {
+                    if *every_n_months < 1 || *every_n_months > MAX_MONTHS {
                         return Err(AppError::bad_request(
                             "invalid_schedule",
-                            "everyNMonths must be at least 1",
+                            format!("everyNMonths must be between 1 and {MAX_MONTHS}"),
                         ));
                     }
                     if let DayOfMonth::Day { day } = day
@@ -105,13 +150,23 @@ pub fn validate_schedule(schedule: &Schedule) -> AppResult<()> {
                             "day must be between 1 and 31",
                         ));
                     }
+                    if let Some(anchor) = anchor_date {
+                        validate_date_bounds("anchorDate", *anchor)?;
+                    }
                 }
-                CalendarPattern::MonthlyWeekday { every_n_months, .. } => {
-                    if *every_n_months < 1 {
+                CalendarPattern::MonthlyWeekday {
+                    every_n_months,
+                    anchor_date,
+                    ..
+                } => {
+                    if *every_n_months < 1 || *every_n_months > MAX_MONTHS {
                         return Err(AppError::bad_request(
                             "invalid_schedule",
-                            "everyNMonths must be at least 1",
+                            format!("everyNMonths must be between 1 and {MAX_MONTHS}"),
                         ));
+                    }
+                    if let Some(anchor) = anchor_date {
+                        validate_date_bounds("anchorDate", *anchor)?;
                     }
                 }
                 CalendarPattern::Yearly { dates } => {
@@ -127,11 +182,11 @@ pub fn validate_schedule(schedule: &Schedule) -> AppResult<()> {
                 }
             }
             if let MissPolicy::Expire { grace_hours } = miss_policy
-                && *grace_hours < 0
+                && (*grace_hours < 0 || *grace_hours > MAX_GRACE_HOURS)
             {
                 return Err(AppError::bad_request(
                     "invalid_schedule",
-                    "graceHours must be non-negative",
+                    format!("graceHours must be between 0 and {MAX_GRACE_HOURS}"),
                 ));
             }
             Ok(())
@@ -145,11 +200,11 @@ pub fn validate_modifiers(modifiers: &TaskModifiers) -> AppResult<()> {
         validate_month_day("season.end", season.end)?;
     }
     if let Some(lead_days) = modifiers.lead_days
-        && lead_days < 0
+        && !(0..=MAX_DAYS).contains(&lead_days)
     {
         return Err(AppError::bad_request(
             "invalid_modifiers",
-            "leadDays must be non-negative",
+            format!("leadDays must be between 0 and {MAX_DAYS}"),
         ));
     }
     if let Some(lead_dueness) = modifiers.lead_dueness

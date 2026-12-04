@@ -84,10 +84,11 @@ impl Config {
 
     /// Whether session cookies should carry the `Secure` attribute.
     pub fn secure_cookies(&self) -> bool {
-        self.public_url
-            .as_deref()
-            .map(|u| u.trim().starts_with("https://"))
-            .unwrap_or(false)
+        let is_https = |u: &str| u.trim().to_ascii_lowercase().starts_with("https://");
+        self.public_url.as_deref().is_some_and(is_https)
+            || self
+                .oidc_config()
+                .is_some_and(|cfg| is_https(&cfg.redirect_url))
     }
 
     /// Builds an [`OidcConfig`] when all required OIDC parameters are present and non-empty.

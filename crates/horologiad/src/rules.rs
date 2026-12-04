@@ -6,13 +6,14 @@ use std::time::Duration as StdDuration;
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
 use horologia_core::{
-    Ownership, RuleExecutionRecord, RuleMode, Schedule, SimulateTriggerKind, Task, TaskEventKind,
-    TaskModifiers, advance_ownership, local_date_in_tz, project_task, start_of_local_day_utc,
+    DueOverride, Ownership, RuleExecutionRecord, RuleMode, Schedule, SimulateTriggerKind, Task,
+    TaskEventKind, TaskModifiers, TaskStatusBucket, local_date_in_tz, project_task,
+    start_of_local_day_utc,
 };
 use horologia_starlark::{
     CascadeGuard, EvalContext, RuleAction, RuleHook, RuleTriggerEvent, StarlarkError, evaluate_hook,
 };
-use horologia_store::{NewRuleExecution, NewTask, NewTaskEvent, Store, UpdateTask};
+use horologia_store::{NewRuleExecution, NewTask, PendingRuleRun, Store};
 use tracing::{error, info, warn};
 
 use crate::error::{AppError, AppResult};
@@ -41,17 +42,27 @@ pub async fn build_eval_context(
     ))
 }
 
-/// Parses an RFC3339 timestamp or `YYYY-MM-DD` civil date into UTC using the household timezone.
-pub fn parse_action_timestamp(raw: &str, tz: Tz) -> Result<DateTime<Utc>, String> {
+/// Parses an RFC3339 timestamp or `YYYY-MM-DD` civil date into a typed [`DueOverride`].
+pub fn parse_due_override(raw: &str) -> Result<DueOverride, String> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
-        return Ok(dt.with_timezone(&Utc));
+        return Ok(DueOverride::At {
+            at: dt.with_timezone(&Utc),
+        });
     }
     if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
-        return Ok(start_of_local_day_utc(date, tz));
+        return Ok(DueOverride::Date { date });
     }
     Err(format!(
         "invalid date/timestamp `{raw}` (expected RFC3339 or YYYY-MM-DD)"
     ))
+}
+
+/// Parses an RFC3339 timestamp or `YYYY-MM-DD` civil date into UTC using the household timezone.
+pub fn parse_action_timestamp(raw: &str, tz: Tz) -> Result<DateTime<Utc>, String> {
+    match parse_due_override(raw)? {
+        DueOverride::At { at } => Ok(at),
+        DueOverride::Date { date } => Ok(start_of_local_day_utc(date, tz)),
+    }
 }
 
 /// Parses a `SpawnTask` due specification into `(civil_date, optional_exact_due_override)`.
@@ -89,9 +100,151 @@ async fn resolve_area_id(store: &Store, area_ref: &str) -> AppResult<Option<Stri
     Ok(store.get_area(area_ref).await?.map(|a| a.id))
 }
 
-/// Evaluates all `Enabled` and `Shadow` Starlark rules for `hook`, applies returned actions for
-/// `Enabled` rules (respecting `CascadeGuard` depth/cycle limits and idempotency keys), and
-/// persists `RuleExecutionRecord` entries for rules that produced actions or errors.
+fn parse_rule_hook(name: &str) -> Option<RuleHook> {
+    match name {
+        "on_complete" => Some(RuleHook::OnComplete),
+        "on_skip" => Some(RuleHook::OnSkip),
+        "on_overdue" => Some(RuleHook::OnOverdue),
+        "on_day_tick" => Some(RuleHook::OnDayTick),
+        _ => None,
+    }
+}
+
+/// Applies the frozen action list persisted in `pending`, records the execution row, and deletes
+/// the pending outbox entry atomically once all actions have been attempted.
+async fn apply_pending_rule_run(
+    state: &AppState,
+    pending: &PendingRuleRun,
+    hook: RuleHook,
+    cascade: &CascadeGuard,
+    tz: Tz,
+) -> AppResult<(RuleExecutionRecord, Vec<RuleExecutionRecord>, bool)> {
+    let actions: Vec<RuleAction> = serde_json::from_str(&pending.actions_json)
+        .map_err(|e| AppError::internal(format!("Corrupt pending rule actions JSON: {e}")))?;
+
+    let mut action_errors: Vec<String> = Vec::new();
+    let mut cascaded_records: Vec<RuleExecutionRecord> = Vec::new();
+    let mut mutated = false;
+
+    for (slot_idx, action) in actions.iter().enumerate() {
+        let action_key = CascadeGuard::action_slot_key(
+            &pending.rule_id,
+            hook,
+            &pending.trigger_ref,
+            slot_idx,
+            action.action_kind(),
+        );
+
+        match apply_rule_action(
+            state,
+            &pending.rule_name,
+            &action_key,
+            action,
+            cascade,
+            pending.occurred_at,
+            tz,
+        )
+        .await
+        {
+            Ok(sub_records) => {
+                mutated = true;
+                cascaded_records.extend(sub_records);
+            }
+            Err(msg) => {
+                warn!(
+                    rule_id = %pending.rule_id,
+                    rule_name = %pending.rule_name,
+                    action = action.action_kind(),
+                    error = %msg,
+                    "Failed applying Starlark rule action"
+                );
+                action_errors.push(msg);
+            }
+        }
+    }
+
+    let combined_error = if action_errors.is_empty() {
+        None
+    } else {
+        Some(action_errors.join("; "))
+    };
+
+    let record = state
+        .store
+        .complete_pending_rule_run(NewRuleExecution {
+            rule_id: pending.rule_id.clone(),
+            rule_name: pending.rule_name.clone(),
+            hook: pending.hook.clone(),
+            shadow: false,
+            actions_json: pending.actions_json.clone(),
+            error: combined_error,
+            idempotency_key: Some(pending.idempotency_key.clone()),
+            occurred_at: pending.occurred_at,
+        })
+        .await?;
+
+    Ok((record, cascaded_records, mutated))
+}
+
+/// Resumes any in-flight Starlark rule executions left in `rule_pending_runs` after a crash or
+/// restart, replaying their frozen action lists without re-evaluating against mutated state.
+pub async fn resume_pending_rule_runs(state: &AppState) -> AppResult<Vec<RuleExecutionRecord>> {
+    let pending_runs = state.store.list_pending_rule_runs().await?;
+    if pending_runs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (_, tz) = state.household_with_tz().await?;
+    let mut records = Vec::new();
+
+    for pending in pending_runs {
+        if state
+            .store
+            .has_rule_execution_idempotency_key(&pending.idempotency_key)
+            .await?
+        {
+            let _ = state
+                .store
+                .complete_pending_rule_run(NewRuleExecution {
+                    rule_id: pending.rule_id.clone(),
+                    rule_name: pending.rule_name.clone(),
+                    hook: pending.hook.clone(),
+                    shadow: false,
+                    actions_json: pending.actions_json.clone(),
+                    error: None,
+                    idempotency_key: Some(pending.idempotency_key.clone()),
+                    occurred_at: pending.occurred_at,
+                })
+                .await?;
+            continue;
+        }
+
+        let Some(hook) = parse_rule_hook(&pending.hook) else {
+            warn!(hook = %pending.hook, key = %pending.idempotency_key, "Skipping pending rule run with unknown hook");
+            continue;
+        };
+        let guard: CascadeGuard = match serde_json::from_str(&pending.cascade_guard_json) {
+            Ok(g) => g,
+            Err(err) => {
+                warn!(key = %pending.idempotency_key, error = %err, "Corrupt pending cascade guard; falling back");
+                match CascadeGuard::new().enter_child(&pending.rule_id, &pending.trigger_ref, hook)
+                {
+                    Ok(g) => g,
+                    Err(_) => continue,
+                }
+            }
+        };
+        let (record, cascaded, _) =
+            apply_pending_rule_run(state, &pending, hook, &guard, tz).await?;
+        records.push(record);
+        records.extend(cascaded);
+    }
+
+    Ok(records)
+}
+
+/// Evaluates all `Enabled` and `Shadow` Starlark rules for `hook`, persists evaluated actions in
+/// `rule_pending_runs` before applying them (so crash retries replay the exact frozen action list),
+/// and persists `RuleExecutionRecord` entries for rules that produced actions or errors.
 pub fn execute_hook_for_all_rules<'a>(
     state: &'a AppState,
     hook: RuleHook,
@@ -161,6 +314,23 @@ pub fn execute_hook_for_all_rules<'a>(
                 }
             };
 
+            // If a previous attempt persisted frozen actions before crashing, resume those exact
+            // actions instead of re-evaluating the Starlark rule against already-mutated state.
+            if rule.mode == RuleMode::Enabled
+                && let Some(existing_pending) =
+                    state.store.get_pending_rule_run(&exec_idem_key).await?
+            {
+                let (record, cascaded_records, mutated) =
+                    apply_pending_rule_run(state, &existing_pending, hook, &child_guard, tz)
+                        .await?;
+                records.push(record);
+                records.extend(cascaded_records);
+                if mutated {
+                    ctx = build_eval_context(&state.store, now, tz).await?;
+                }
+                continue;
+            }
+
             let source = rule.source.clone();
             let ctx_snapshot = ctx.clone();
             let event_snapshot = event.clone();
@@ -181,45 +351,47 @@ pub fn execute_hook_for_all_rules<'a>(
             }
 
             let is_shadow = rule.mode == RuleMode::Shadow;
-            let mut action_errors: Vec<String> = Vec::new();
-            let mut cascaded_records: Vec<RuleExecutionRecord> = Vec::new();
-            let mut mutated = false;
-
             if !is_shadow && eval_error.is_none() {
                 let mut seen_action_keys: HashSet<String> = HashSet::new();
+                let deduped_actions: Vec<RuleAction> = actions
+                    .into_iter()
+                    .filter(|action| {
+                        let dedupe_key =
+                            CascadeGuard::idempotency_key(&rule.id, hook, trigger_ref, action);
+                        seen_action_keys.insert(dedupe_key)
+                    })
+                    .collect();
+                let actions_json =
+                    serde_json::to_string(&deduped_actions).unwrap_or_else(|_| "[]".to_string());
+                let cascade_guard_json =
+                    serde_json::to_string(&child_guard).unwrap_or_else(|_| "{}".to_string());
 
-                for action in &actions {
-                    let action_key =
-                        CascadeGuard::idempotency_key(&rule.id, hook, trigger_ref, action);
-                    if !seen_action_keys.insert(action_key) {
-                        continue;
-                    }
+                let pending = state
+                    .store
+                    .upsert_pending_rule_run(&PendingRuleRun {
+                        idempotency_key: exec_idem_key,
+                        rule_id: rule.id.clone(),
+                        rule_name: rule.name.clone(),
+                        hook: hook.fn_name().to_string(),
+                        trigger_ref: trigger_ref.to_string(),
+                        actions_json,
+                        cascade_guard_json,
+                        occurred_at: now,
+                    })
+                    .await?;
 
-                    match apply_rule_action(state, &rule.name, action, &child_guard, now, tz).await
-                    {
-                        Ok(sub_records) => {
-                            mutated = true;
-                            cascaded_records.extend(sub_records);
-                        }
-                        Err(msg) => {
-                            warn!(
-                                rule_id = %rule.id,
-                                rule_name = %rule.name,
-                                action = action.action_kind(),
-                                error = %msg,
-                                "Failed applying Starlark rule action"
-                            );
-                            action_errors.push(msg);
-                        }
-                    }
+                let resumed_guard =
+                    serde_json::from_str::<CascadeGuard>(&pending.cascade_guard_json)
+                        .unwrap_or(child_guard);
+                let (record, cascaded_records, mutated) =
+                    apply_pending_rule_run(state, &pending, hook, &resumed_guard, tz).await?;
+                records.push(record);
+                records.extend(cascaded_records);
+                if mutated {
+                    ctx = build_eval_context(&state.store, now, tz).await?;
                 }
+                continue;
             }
-
-            let combined_error = match (eval_error, action_errors.is_empty()) {
-                (Some(e), _) => Some(e),
-                (None, true) => None,
-                (None, false) => Some(action_errors.join("; ")),
-            };
 
             let actions_json = serde_json::to_string(&actions).unwrap_or_else(|_| "[]".to_string());
 
@@ -231,18 +403,13 @@ pub fn execute_hook_for_all_rules<'a>(
                     hook: hook.fn_name().to_string(),
                     shadow: is_shadow,
                     actions_json,
-                    error: combined_error,
+                    error: eval_error,
                     idempotency_key: Some(exec_idem_key),
                     occurred_at: now,
                 })
                 .await?;
 
             records.push(record);
-            records.extend(cascaded_records);
-
-            if mutated {
-                ctx = build_eval_context(&state.store, now, tz).await?;
-            }
         }
 
         Ok(records)
@@ -252,6 +419,7 @@ pub fn execute_hook_for_all_rules<'a>(
 async fn apply_rule_action(
     state: &AppState,
     rule_name: &str,
+    action_key: &str,
     action: &RuleAction,
     cascade: &CascadeGuard,
     now: DateTime<Utc>,
@@ -268,7 +436,7 @@ async fn apply_rule_action(
                 .await
                 .map_err(|e| e.message)?
                 .ok_or_else(|| format!("schedule_task target `{task}` not found"))?;
-            let due_utc = parse_action_timestamp(due_at, tz)?;
+            let due_override = parse_due_override(due_at)?;
 
             let ownership = match assignee {
                 Some(user_ref) => {
@@ -281,36 +449,24 @@ async fn apply_rule_action(
                 None => None,
             };
 
-            state
-                .store
-                .update_task(
-                    &target.id,
-                    UpdateTask {
-                        due_override_at: Some(Some(due_utc)),
-                        ownership,
-                        ..Default::default()
-                    },
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-
             let note = if reason.is_empty() {
                 format!("Rule `{rule_name}` scheduled due override for {due_at}")
             } else {
                 format!("Rule `{rule_name}`: {reason}")
             };
+
             let _ = state
                 .store
-                .append_task_event(NewTaskEvent {
-                    task_id: target.id,
-                    task_title: target.title,
-                    kind: TaskEventKind::RuleTriggered,
-                    actor_user_id: None,
-                    occurred_at: now,
-                    for_occurrence_date: None,
-                    note: Some(note),
-                })
-                .await;
+                .schedule_task_with_idempotency(
+                    action_key,
+                    &target.id,
+                    due_override,
+                    ownership,
+                    Some(note),
+                    now,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
 
             Ok(Vec::new())
         }
@@ -348,34 +504,26 @@ async fn apply_rule_action(
                 None => Ownership::Unassigned,
             };
 
-            let created = state
-                .store
-                .create_task(NewTask {
-                    slug: None,
-                    title: title.clone(),
-                    notes: notes.clone(),
-                    area_id,
-                    ownership,
-                    schedule: Schedule::Once { due: due_date },
-                    modifiers: TaskModifiers::default(),
-                    paused: false,
-                    due_override_at,
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-
             let _ = state
                 .store
-                .append_task_event(NewTaskEvent {
-                    task_id: created.id,
-                    task_title: created.title,
-                    kind: TaskEventKind::RuleTriggered,
-                    actor_user_id: None,
-                    occurred_at: now,
-                    for_occurrence_date: None,
-                    note: Some(format!("Spawned by rule `{rule_name}`")),
-                })
-                .await;
+                .spawn_task_with_idempotency(
+                    action_key,
+                    NewTask {
+                        slug: None,
+                        title: title.clone(),
+                        notes: notes.clone(),
+                        area_id,
+                        ownership,
+                        schedule: Schedule::Once { due: due_date },
+                        modifiers: TaskModifiers::default(),
+                        paused: false,
+                        due_override_at,
+                    },
+                    Some(format!("Spawned by rule `{rule_name}`")),
+                    now,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
 
             Ok(Vec::new())
         }
@@ -391,29 +539,24 @@ async fn apply_rule_action(
                 .ok_or_else(|| format!("snooze_task target `{task}` not found"))?;
             let until_utc = parse_action_timestamp(until, tz)?;
 
-            state
-                .store
-                .set_task_snooze(&target.id, Some(until_utc))
-                .await
-                .map_err(|e| e.to_string())?;
-
             let note = if reason.is_empty() {
                 format!("Rule `{rule_name}` snoozed until {until}")
             } else {
                 format!("Rule `{rule_name}`: {reason}")
             };
+
             let _ = state
                 .store
-                .append_task_event(NewTaskEvent {
-                    task_id: target.id,
-                    task_title: target.title,
-                    kind: TaskEventKind::RuleTriggered,
-                    actor_user_id: None,
-                    occurred_at: now,
-                    for_occurrence_date: None,
-                    note: Some(note),
-                })
-                .await;
+                .snooze_task_atomic(
+                    &target.id,
+                    None,
+                    until_utc,
+                    now,
+                    Some(note),
+                    Some(action_key),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
 
             Ok(Vec::new())
         }
@@ -428,29 +571,23 @@ async fn apply_rule_action(
                 .map_err(|e| e.message)?
                 .ok_or_else(|| format!("reassign_task user `{user}` not found"))?;
 
-            state
-                .store
-                .set_task_ownership(&target.id, &Ownership::Fixed { user_id: uid })
-                .await
-                .map_err(|e| e.to_string())?;
-
             let note = if reason.is_empty() {
                 format!("Rule `{rule_name}` reassigned task to {user}")
             } else {
                 format!("Rule `{rule_name}`: {reason}")
             };
+
             let _ = state
                 .store
-                .append_task_event(NewTaskEvent {
-                    task_id: target.id,
-                    task_title: target.title,
-                    kind: TaskEventKind::RuleTriggered,
-                    actor_user_id: None,
-                    occurred_at: now,
-                    for_occurrence_date: None,
-                    note: Some(note),
-                })
-                .await;
+                .reassign_task_with_idempotency(
+                    action_key,
+                    &target.id,
+                    Ownership::Fixed { user_id: uid },
+                    Some(note),
+                    now,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
 
             Ok(Vec::new())
         }
@@ -461,68 +598,28 @@ async fn apply_rule_action(
                 .map_err(|e| e.message)?
                 .ok_or_else(|| format!("complete_task target `{task}` not found"))?;
 
-            let events = state
-                .store
-                .list_events_for_task(&target.id)
-                .await
-                .map_err(|e| e.to_string())?;
-            let away = state
-                .store
-                .list_away_periods()
-                .await
-                .map_err(|e| e.to_string())?;
-            let proj = project_task(&target, &events, &away, now, tz);
-
-            let for_occurrence_date = if matches!(target.schedule, Schedule::Calendar { .. })
-                && target.due_override_at.is_none()
-            {
-                proj.open_occurrence_dates
-                    .first()
-                    .copied()
-                    .or(proj.next_due_date)
-            } else {
-                None
-            };
-
             let note = if reason.is_empty() {
                 Some(format!("Completed by rule `{rule_name}`"))
             } else {
                 Some(reason.clone())
             };
 
-            let event = state
+            let Some((updated_target, event)) = state
                 .store
-                .append_task_event(NewTaskEvent {
-                    task_id: target.id.clone(),
-                    task_title: target.title.clone(),
-                    kind: TaskEventKind::Completed,
-                    actor_user_id: None,
-                    occurred_at: now,
-                    for_occurrence_date,
-                    note,
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-
-            let next_ownership = advance_ownership(&target.ownership, None);
-            let clear_override = if target.due_override_at.is_some_and(|ov| ov <= now) {
-                Some(None)
-            } else {
-                None
-            };
-            let updated_target = state
-                .store
-                .update_task(
+                .complete_or_skip_task_atomic(
                     &target.id,
-                    UpdateTask {
-                        ownership: Some(next_ownership),
-                        snoozed_until: Some(None),
-                        due_override_at: clear_override,
-                        ..Default::default()
-                    },
+                    TaskEventKind::Completed,
+                    None,
+                    now,
+                    note,
+                    tz,
+                    Some(action_key),
                 )
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())?
+            else {
+                return Ok(Vec::new());
+            };
 
             let trigger = RuleTriggerEvent::from_task(
                 SimulateTriggerKind::Completed,
@@ -562,14 +659,87 @@ pub async fn run_day_tick(
     .await
 }
 
-/// Spawns the background scheduler that runs `on_day_tick` on startup and once every hour,
-/// and cleans up expired browser sessions.
+/// Dispatches `on_overdue` for every currently overdue task occurrence, idempotently keyed by
+/// `(task_id, oldest_overdue_date)` so each overdue occurrence fires once per rule.
+///
+/// Each candidate task is reloaded from the store right before projecting so actions taken by an
+/// earlier rule (completing, snoozing, or pausing another task) are observed before firing its hook.
+pub async fn run_overdue_check(
+    state: &AppState,
+    now: DateTime<Utc>,
+) -> AppResult<Vec<RuleExecutionRecord>> {
+    let mut records = resume_pending_rule_runs(state).await?;
+    let (_, tz) = state.household_with_tz().await?;
+    let candidate_ids: Vec<String> = state
+        .store
+        .list_tasks(false)
+        .await?
+        .into_iter()
+        .filter(|t| !t.paused)
+        .map(|t| t.id)
+        .collect();
+    let away = state.store.list_away_periods().await?;
+
+    for task_id in &candidate_ids {
+        let Some(task) = state.store.get_task(task_id).await? else {
+            continue;
+        };
+        if task.paused || task.archived_at.is_some() {
+            continue;
+        }
+        let task_events: Vec<_> = state
+            .store
+            .list_events_for_task(&task.id)
+            .await?
+            .into_iter()
+            .filter(|ev| ev.undone_at.is_none())
+            .collect();
+        let proj = project_task(&task, &task_events, &away, now, tz);
+        if proj.bucket != TaskStatusBucket::Overdue {
+            continue;
+        }
+        let occ_key = proj
+            .open_occurrence_dates
+            .first()
+            .copied()
+            .or(proj.next_due_date)
+            .map(|d| d.format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|| local_date_in_tz(now, tz).format("%Y-%m-%d").to_string());
+        let trigger_ref = format!("overdue:{}:{occ_key}", task.id);
+        let trigger = RuleTriggerEvent::from_task(SimulateTriggerKind::Overdue, &task, None, now);
+        let sub = execute_hook_for_all_rules(
+            state,
+            RuleHook::OnOverdue,
+            Some(trigger),
+            &trigger_ref,
+            CascadeGuard::new(),
+            now,
+        )
+        .await?;
+        records.extend(sub);
+    }
+
+    Ok(records)
+}
+
+/// Spawns the background scheduler that runs `on_day_tick` and `on_overdue` on startup and once
+/// every hour, and cleans up expired browser sessions.
 pub fn spawn_day_tick_scheduler(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(StdDuration::from_secs(3600));
         loop {
             interval.tick().await;
             let now = Utc::now();
+
+            match resume_pending_rule_runs(&state).await {
+                Ok(records) if !records.is_empty() => {
+                    info!(count = records.len(), "Resumed pending Starlark rule runs");
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    error!(error = %err.message, "Resuming pending Starlark rule runs failed");
+                }
+            }
 
             match run_day_tick(&state, now).await {
                 Ok(records) if !records.is_empty() => {
@@ -578,6 +748,16 @@ pub fn spawn_day_tick_scheduler(state: AppState) -> tokio::task::JoinHandle<()> 
                 Ok(_) => {}
                 Err(err) => {
                     error!(error = %err.message, "Background on_day_tick failed");
+                }
+            }
+
+            match run_overdue_check(&state, now).await {
+                Ok(records) if !records.is_empty() => {
+                    info!(count = records.len(), "Executed on_overdue Starlark rules");
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    error!(error = %err.message, "Background on_overdue failed");
                 }
             }
 

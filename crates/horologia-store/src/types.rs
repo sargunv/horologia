@@ -146,3 +146,15 @@ pub struct NewRuleExecution {
     pub idempotency_key: Option<String>,
     pub occurred_at: DateTime<Utc>,
 }
+
+#[derive(Debug, Clone)]
+pub struct PendingRuleRun {
+    pub idempotency_key: String,
+    pub rule_id: String,
+    pub rule_name: String,
+    pub hook: String,
+    pub trigger_ref: String,
+    pub actions_json: String,
+    pub cascade_guard_json: String,
+    pub occurred_at: DateTime<Utc>,
+}

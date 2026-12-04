@@ -4,12 +4,13 @@ use axum::http::header::{LOCATION, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use horologia_core::{User, slugify};
-use horologia_store::NewUser;
+use horologia_store::{NewUser, StoreError};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{
-    OptionalAuthUser, clear_session_cookie, create_session_for_user, extract_session_cookie,
-    hash_password, pick_accent_color, sha256_hex, verify_password,
+    OptionalAuthUser, build_oidc_state_cookie, clear_oidc_state_cookie, clear_session_cookie,
+    create_session_for_user, extract_oidc_state_cookie, extract_session_cookie, hash_password,
+    pick_accent_color, sha256_hex, verify_password, verify_trusted_origin,
 };
 use crate::error::{AppError, AppResult};
 use crate::oidc::OidcIdentity;
@@ -89,6 +90,12 @@ pub async fn setup(
             "Local password authentication is disabled on this server",
         ));
     }
+    if state.oidc.is_some() {
+        return Err(AppError::forbidden(
+            "oidc_bootstrap_required",
+            "Initial setup must complete through OIDC on this server",
+        ));
+    }
     if state.store.count_users().await? > 0 {
         return Err(AppError::conflict(
             "setup_already_completed",
@@ -116,7 +123,7 @@ pub async fn setup(
 
     let user = state
         .store
-        .create_user(NewUser {
+        .create_first_user(NewUser {
             username,
             display_name,
             email: None,
@@ -125,7 +132,16 @@ pub async fn setup(
             accent_color: pick_accent_color(0),
             is_admin: true,
         })
-        .await?;
+        .await
+        .map_err(|err| match err {
+            StoreError::Conflict(ref msg) if msg == "setup_already_completed" => {
+                AppError::conflict(
+                    "setup_already_completed",
+                    "Household setup has already been completed",
+                )
+            }
+            other => AppError::from(other),
+        })?;
 
     if req.household_name.is_some() || req.timezone.is_some() {
         state
@@ -207,6 +223,7 @@ pub async fn login(
 }
 
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    verify_trusted_origin(&state, &headers, false)?;
     if let Some(session_token) = extract_session_cookie(&headers) {
         let hash = sha256_hex(&session_token);
         let _ = state.store.delete_session_by_token_hash(&hash).await;
@@ -219,6 +236,14 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppRes
         .into_response())
 }
 
+fn oidc_binding_cookie_secure(state: &AppState, redirect_url: &str) -> bool {
+    state.secure_cookies
+        || redirect_url
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("https://")
+}
+
 pub async fn oidc_login(State(state): State<AppState>) -> AppResult<Response> {
     let Some(oidc) = &state.oidc else {
         return Err(AppError::not_implemented(
@@ -227,14 +252,21 @@ pub async fn oidc_login(State(state): State<AppState>) -> AppResult<Response> {
         ));
     };
 
-    let auth_url = oidc.begin_login().await?;
+    let (auth_url, binding_token) = oidc.begin_login().await?;
     let location = HeaderValue::from_str(&auth_url)
         .map_err(|e| AppError::internal(format!("Invalid OIDC authorization URL: {e}")))?;
-    Ok((StatusCode::FOUND, [(LOCATION, location)]).into_response())
+    let secure_binding = oidc_binding_cookie_secure(&state, oidc.redirect_url());
+    let state_cookie = build_oidc_state_cookie(&binding_token, secure_binding)?;
+    Ok((
+        StatusCode::FOUND,
+        [(LOCATION, location), (SET_COOKIE, state_cookie)],
+    )
+        .into_response())
 }
 
 pub async fn oidc_callback(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<OidcCallbackQuery>,
 ) -> AppResult<Response> {
     let Some(oidc) = &state.oidc else {
@@ -264,19 +296,26 @@ pub async fn oidc_callback(
             "Missing state parameter",
         ));
     };
+    let secure_binding = oidc_binding_cookie_secure(&state, oidc.redirect_url());
+    let Some(binding_token) = extract_oidc_state_cookie(&headers, secure_binding) else {
+        return Err(AppError::bad_request(
+            "invalid_oidc_state",
+            "Missing OIDC login binding cookie; restart sign-in from this browser",
+        ));
+    };
 
-    let identity = oidc.finish_callback(&code, &csrf_state).await?;
+    let identity = oidc
+        .finish_callback(&code, &csrf_state, &binding_token)
+        .await?;
     let user = resolve_oidc_user(&state, identity).await?;
 
-    let cookie = create_session_for_user(&state, &user.id).await?;
-    Ok((
-        StatusCode::FOUND,
-        [
-            (SET_COOKIE, cookie),
-            (LOCATION, HeaderValue::from_static("/")),
-        ],
-    )
-        .into_response())
+    let session_cookie = create_session_for_user(&state, &user.id).await?;
+    let clear_binding = clear_oidc_state_cookie(secure_binding);
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.append(SET_COOKIE, session_cookie);
+    resp_headers.append(SET_COOKIE, clear_binding);
+    resp_headers.insert(LOCATION, HeaderValue::from_static("/"));
+    Ok((StatusCode::FOUND, resp_headers).into_response())
 }
 
 /// Resolves or provisions a Horologia [`User`] from a verified [`OidcIdentity`].
@@ -360,43 +399,14 @@ pub async fn resolve_oidc_user(state: &AppState, identity: OidcIdentity) -> AppR
         return Ok(existing.user);
     }
 
-    // 2. Lookup pre-created user (oidc_sub IS NULL, passwordless) by verified email or username
-    let mut precreated = None;
+    // 2. Lookup pre-created user (oidc_sub IS NULL, passwordless) by exact verified email,
+    // atomically re-verifying eligibility and email equality during the binding UPDATE.
     if identity.email_verified
         && let Some(ref em) = normalized_email
         && let Some(rec) = state.store.get_user_by_email(em).await?
         && rec.oidc_sub.is_none()
         && rec.password_hash.is_none()
     {
-        precreated = Some(rec);
-    }
-    if precreated.is_none() {
-        let mut username_probes: Vec<String> = Vec::new();
-        if let Some(raw) = identity
-            .preferred_username
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            username_probes.push(raw.to_string());
-        }
-        if let Some(ref slugged) = candidate_username
-            && !username_probes.iter().any(|u| u == slugged)
-        {
-            username_probes.push(slugged.clone());
-        }
-        for probe in username_probes {
-            if let Some(rec) = state.store.get_user_by_username(&probe).await?
-                && rec.oidc_sub.is_none()
-                && rec.password_hash.is_none()
-            {
-                precreated = Some(rec);
-                break;
-            }
-        }
-    }
-
-    if let Some(rec) = precreated {
         if rec.user.disabled {
             return Err(AppError::forbidden(
                 "account_disabled",
@@ -404,48 +414,22 @@ pub async fn resolve_oidc_user(state: &AppState, identity: OidcIdentity) -> AppR
             ));
         }
 
-        let healed_display_name = if rec.user.display_name == rec.user.username {
-            candidate_display_name
-                .clone()
-                .filter(|dn| dn != &rec.user.display_name)
-        } else {
-            None
-        };
-
-        let backfilled_email = if rec.user.email.is_none() {
-            match normalized_email.as_deref() {
-                Some(em) if state.store.get_user_by_email(em).await?.is_none() => {
-                    Some(em.to_string())
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-
-        let linked = state
+        if let Some(linked) = state
             .store
-            .link_oidc_profile(
+            .link_precreated_oidc_user(
                 &rec.user.id,
+                em,
                 &identity.subject,
-                None,
-                healed_display_name.as_deref(),
-                backfilled_email.as_deref(),
+                candidate_display_name.as_deref(),
             )
-            .await?;
-        return Ok(linked);
+            .await?
+        {
+            return Ok(linked);
+        }
     }
 
-    // 3. First user bootstrap as admin, or 4. auto-register if enabled
+    // 3. Atomic first-user bootstrap as admin, or 4. auto-register if enabled
     let count = state.store.count_users().await?;
-    let is_admin = count == 0;
-    if !is_admin && !state.oidc_auto_register {
-        return Err(AppError::forbidden(
-            "oidc_registration_disabled",
-            "Account not enabled in Horologia; ask a household admin to add you.",
-        ));
-    }
-
     let base_username = candidate_username
         .unwrap_or_else(|| format!("oidc-{}", &sha256_hex(&identity.subject)[..8]));
     let username = unique_username(state, &base_username).await?;
@@ -457,16 +441,25 @@ pub async fn resolve_oidc_user(state: &AppState, identity: OidcIdentity) -> AppR
 
     let created = state
         .store
-        .create_user(NewUser {
-            username,
-            display_name,
-            email,
-            password_hash: None,
-            oidc_sub: Some(identity.subject),
-            accent_color: pick_accent_color(count as usize),
-            is_admin,
-        })
-        .await?;
+        .create_oidc_user_atomic(
+            NewUser {
+                username,
+                display_name,
+                email,
+                password_hash: None,
+                oidc_sub: Some(identity.subject),
+                accent_color: pick_accent_color(count as usize),
+                is_admin: false,
+            },
+            state.oidc_auto_register,
+        )
+        .await?
+        .ok_or_else(|| {
+            AppError::forbidden(
+                "oidc_registration_disabled",
+                "Account not enabled in Horologia; ask a household admin to add you.",
+            )
+        })?;
 
     Ok(created)
 }

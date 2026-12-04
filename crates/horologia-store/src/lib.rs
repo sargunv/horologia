@@ -7,9 +7,11 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use chrono_tz::Tz;
 use horologia_core::{
-    ApiToken, Area, AwayPeriod, HouseholdSettings, Ownership, RuleExecutionRecord, RuleMode,
-    RuleRevision, RuleScript, Task, TaskEvent, TaskEventKind, User, slugify,
+    ApiToken, Area, AwayPeriod, DueOverride, HouseholdSettings, Ownership, RuleExecutionRecord,
+    RuleMode, RuleRevision, RuleScript, Schedule, Task, TaskEvent, TaskEventKind, User,
+    local_date_in_tz, project_task, slugify,
 };
 use sqlx::Row;
 use sqlx::sqlite::{
@@ -229,6 +231,107 @@ impl Store {
         })
     }
 
+    /// Atomically creates the initial household admin only if no users exist yet.
+    pub async fn create_first_user(&self, input: NewUser) -> StoreResult<User> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        if count > 0 {
+            return Err(StoreError::Conflict("setup_already_completed".to_string()));
+        }
+
+        let id = new_id();
+        let now = Utc::now();
+        let email = normalize_email(input.email);
+        sqlx::query(
+            "INSERT INTO users (id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?)",
+        )
+        .bind(&id)
+        .bind(&input.username)
+        .bind(&input.display_name)
+        .bind(&email)
+        .bind(&input.password_hash)
+        .bind(&input.oidc_sub)
+        .bind(&input.accent_color)
+        .bind(fmt_dt(now))
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(User {
+            id,
+            username: input.username,
+            display_name: input.display_name,
+            email,
+            accent_color: input.accent_color,
+            is_admin: true,
+            disabled: false,
+            created_at: now,
+        })
+    }
+
+    /// Atomically creates an OIDC user: the first household user becomes admin; subsequent
+    /// users are created as regular members only when `allow_auto_register` is true.
+    pub async fn create_oidc_user_atomic(
+        &self,
+        input: NewUser,
+        allow_auto_register: bool,
+    ) -> StoreResult<Option<User>> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        let is_admin = count == 0;
+        if !is_admin && !allow_auto_register {
+            return Ok(None);
+        }
+
+        let id = new_id();
+        let now = Utc::now();
+        let email = normalize_email(input.email);
+        sqlx::query(
+            "INSERT INTO users (id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+        )
+        .bind(&id)
+        .bind(&input.username)
+        .bind(&input.display_name)
+        .bind(&email)
+        .bind(&input.password_hash)
+        .bind(&input.oidc_sub)
+        .bind(&input.accent_color)
+        .bind(bool_to_int(is_admin))
+        .bind(fmt_dt(now))
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(Some(User {
+            id,
+            username: input.username,
+            display_name: input.display_name,
+            email,
+            accent_color: input.accent_color,
+            is_admin,
+            disabled: false,
+            created_at: now,
+        }))
+    }
+
     pub async fn update_user(&self, id: &str, input: UpdateUser) -> StoreResult<User> {
         let current = self
             .get_user_record(id)
@@ -277,6 +380,206 @@ impl Store {
         })
     }
 
+    /// Atomically updates a user while enforcing that the last active household admin cannot be disabled.
+    pub async fn update_user_guarded(&self, id: &str, input: UpdateUser) -> StoreResult<User> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let row = sqlx::query(
+            "SELECT id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at
+             FROM users WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let current = match row {
+            Some(ref r) => parse_user_record(r)?,
+            None => return Err(StoreError::NotFound(format!("user {id}"))),
+        };
+
+        let disabled = input.disabled.unwrap_or(current.user.disabled);
+        let is_admin = input.is_admin.unwrap_or(current.user.is_admin);
+        if current.user.is_admin && !current.user.disabled && (disabled || !is_admin) {
+            let other_enabled_admins: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM users WHERE id != ? AND is_admin = 1 AND disabled = 0",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if other_enabled_admins == 0 {
+                return Err(StoreError::InvalidInput(
+                    "cannot_disable_last_admin".to_string(),
+                ));
+            }
+        }
+
+        let username = input.username.unwrap_or(current.user.username);
+        let display_name = input.display_name.unwrap_or(current.user.display_name);
+        let email = match input.email {
+            Some(opt) => normalize_email(opt),
+            None => current.user.email,
+        };
+        let accent_color = input.accent_color.unwrap_or(current.user.accent_color);
+        let password_hash = input.password_hash.unwrap_or(current.password_hash);
+        let oidc_sub = input.oidc_sub.unwrap_or(current.oidc_sub);
+
+        sqlx::query(
+            "UPDATE users
+             SET username = ?, display_name = ?, email = ?, accent_color = ?, password_hash = ?, oidc_sub = ?, is_admin = ?, disabled = ?
+             WHERE id = ?",
+        )
+        .bind(&username)
+        .bind(&display_name)
+        .bind(&email)
+        .bind(&accent_color)
+        .bind(&password_hash)
+        .bind(&oidc_sub)
+        .bind(bool_to_int(is_admin))
+        .bind(bool_to_int(disabled))
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(User {
+            id: current.user.id,
+            username,
+            display_name,
+            email,
+            accent_color,
+            is_admin,
+            disabled,
+            created_at: current.user.created_at,
+        })
+    }
+
+    /// Atomically links a pre-created passwordless, enabled account iff its stored email still
+    /// matches `expected_email` and it has no `oidc_sub` yet.
+    pub async fn link_precreated_oidc_user(
+        &self,
+        user_id: &str,
+        expected_email: &str,
+        oidc_sub: &str,
+        display_name: Option<&str>,
+    ) -> StoreResult<Option<User>> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let row = sqlx::query(
+            "SELECT id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at
+             FROM users WHERE id = ?",
+        )
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let Some(current) = row.as_ref().map(parse_user_record).transpose()? else {
+            return Ok(None);
+        };
+
+        let next_display_name = if current.user.display_name == current.user.username {
+            display_name
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| current.user.display_name.clone())
+        } else {
+            current.user.display_name.clone()
+        };
+
+        let res = sqlx::query(
+            "UPDATE users
+             SET oidc_sub = ?, display_name = ?
+             WHERE id = ?
+               AND oidc_sub IS NULL
+               AND password_hash IS NULL
+               AND disabled = 0
+               AND lower(email) = lower(?)",
+        )
+        .bind(oidc_sub)
+        .bind(&next_display_name)
+        .bind(user_id)
+        .bind(expected_email)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        if res.rows_affected() == 0 {
+            return Ok(None);
+        }
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(Some(User {
+            display_name: next_display_name,
+            ..current.user
+        }))
+    }
+
+    /// Atomically deletes a user while refusing to delete the last user or last active admin.
+    pub async fn delete_user_guarded(&self, id: &str) -> StoreResult<()> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let row = sqlx::query(
+            "SELECT id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at
+             FROM users WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let target = match row {
+            Some(ref r) => parse_user_record(r)?,
+            None => return Err(StoreError::NotFound(format!("user {id}"))),
+        };
+
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        if total <= 1 {
+            return Err(StoreError::InvalidInput(
+                "cannot_delete_last_user".to_string(),
+            ));
+        }
+
+        if target.user.is_admin && !target.user.disabled {
+            let other_enabled_admins: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM users WHERE id != ? AND is_admin = 1 AND disabled = 0",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if other_enabled_admins == 0 {
+                return Err(StoreError::InvalidInput(
+                    "cannot_delete_last_admin".to_string(),
+                ));
+            }
+        }
+
+        sqlx::query("DELETE FROM users WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(())
+    }
+
     /// Binds an OIDC subject to an existing user and optionally heals username, display name, or email.
     pub async fn link_oidc_profile(
         &self,
@@ -306,19 +609,26 @@ impl Store {
             None => current.user.email,
         };
 
-        sqlx::query(
+        let res = sqlx::query(
             "UPDATE users
              SET oidc_sub = ?, username = ?, display_name = ?, email = ?
-             WHERE id = ?",
+             WHERE id = ? AND (oidc_sub IS NULL OR oidc_sub = ?)",
         )
         .bind(oidc_sub)
         .bind(&next_username)
         .bind(&next_display_name)
         .bind(&next_email)
         .bind(user_id)
+        .bind(oidc_sub)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx_error)?;
+
+        if res.rows_affected() == 0 {
+            return Err(StoreError::Conflict(
+                "user is already linked to a different OIDC subject".to_string(),
+            ));
+        }
 
         Ok(User {
             id: current.user.id,
@@ -692,12 +1002,12 @@ impl Store {
     pub async fn list_tasks(&self, include_archived: bool) -> StoreResult<Vec<Task>> {
         let sql = if include_archived {
             "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
-                    paused, snoozed_until, due_override_at, archived_at, created_at, updated_at
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id, archived_at, created_at, updated_at
              FROM tasks
              ORDER BY created_at ASC"
         } else {
             "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
-                    paused, snoozed_until, due_override_at, archived_at, created_at, updated_at
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id, archived_at, created_at, updated_at
              FROM tasks
              WHERE archived_at IS NULL
              ORDER BY created_at ASC"
@@ -714,7 +1024,7 @@ impl Store {
     pub async fn get_task(&self, id: &str) -> StoreResult<Option<Task>> {
         let row = sqlx::query(
             "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
-                    paused, snoozed_until, due_override_at, archived_at, created_at, updated_at
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id, archived_at, created_at, updated_at
              FROM tasks
              WHERE id = ?",
         )
@@ -729,7 +1039,7 @@ impl Store {
     pub async fn get_task_by_slug(&self, slug: &str) -> StoreResult<Option<Task>> {
         let row = sqlx::query(
             "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
-                    paused, snoozed_until, due_override_at, archived_at, created_at, updated_at
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id, archived_at, created_at, updated_at
              FROM tasks
              WHERE slug = ?",
         )
@@ -753,11 +1063,18 @@ impl Store {
         let schedule_json = serde_json::to_string(&input.schedule)?;
         let modifiers_json = serde_json::to_string(&input.modifiers)?;
 
+        let due_override = input.due_override_at.map(|at| DueOverride::At { at });
+        let due_override_json = due_override
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+
         sqlx::query(
             "INSERT INTO tasks (
                 id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
-                paused, snoozed_until, due_override_at, archived_at, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?)",
+                paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id,
+                archived_at, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, NULL, ?, ?)",
         )
         .bind(&id)
         .bind(&slug)
@@ -769,6 +1086,7 @@ impl Store {
         .bind(&modifiers_json)
         .bind(bool_to_int(input.paused))
         .bind(input.due_override_at.map(fmt_dt))
+        .bind(&due_override_json)
         .bind(fmt_dt(now))
         .bind(fmt_dt(now))
         .execute(&self.pool)
@@ -787,6 +1105,8 @@ impl Store {
             paused: input.paused,
             snoozed_until: None,
             due_override_at: input.due_override_at,
+            due_override,
+            ownership_anchor_event_id: None,
             archived_at: None,
             created_at: now,
             updated_at: now,
@@ -794,22 +1114,57 @@ impl Store {
     }
 
     pub async fn update_task(&self, id: &str, input: UpdateTask) -> StoreResult<Task> {
-        let current = self
-            .get_task(id)
-            .await?
-            .ok_or_else(|| StoreError::NotFound(format!("task {id}")))?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let row = sqlx::query(
+            "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id,
+                    archived_at, created_at, updated_at
+             FROM tasks WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let current = match row {
+            Some(ref r) => parse_task_row(r)?,
+            None => return Err(StoreError::NotFound(format!("task {id}"))),
+        };
 
         let now = Utc::now();
         let slug = input.slug.map(|s| slugify(&s)).unwrap_or(current.slug);
         let title = input.title.unwrap_or(current.title);
         let notes = input.notes.unwrap_or(current.notes);
         let area_id = input.area_id.unwrap_or(current.area_id);
+        let ownership_changed = input.ownership.is_some();
         let ownership = input.ownership.unwrap_or(current.ownership);
+        let ownership_anchor_event_id = if ownership_changed {
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT MAX(id) FROM task_events WHERE task_id = ?",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?
+        } else {
+            current.ownership_anchor_event_id
+        };
         let schedule = input.schedule.unwrap_or(current.schedule);
         let modifiers = input.modifiers.unwrap_or(current.modifiers);
         let paused = input.paused.unwrap_or(current.paused);
         let snoozed_until = input.snoozed_until.unwrap_or(current.snoozed_until);
-        let due_override_at = input.due_override_at.unwrap_or(current.due_override_at);
+        let (due_override_at, due_override) = match input.due_override_at {
+            Some(ov) => (ov, ov.map(|at| DueOverride::At { at })),
+            None => (current.due_override_at, current.due_override),
+        };
+        let due_override_json = due_override
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         let archived_at = input.archived_at.unwrap_or(current.archived_at);
 
         let ownership_json = serde_json::to_string(&ownership)?;
@@ -820,7 +1175,7 @@ impl Store {
             "UPDATE tasks
              SET slug = ?, title = ?, notes = ?, area_id = ?, ownership_json = ?, schedule_json = ?,
                  modifiers_json = ?, paused = ?, snoozed_until = ?, due_override_at = ?,
-                 archived_at = ?, updated_at = ?
+                 due_override_json = ?, ownership_anchor_event_id = ?, archived_at = ?, updated_at = ?
              WHERE id = ?",
         )
         .bind(&slug)
@@ -833,12 +1188,16 @@ impl Store {
         .bind(bool_to_int(paused))
         .bind(snoozed_until.map(fmt_dt))
         .bind(due_override_at.map(fmt_dt))
+        .bind(&due_override_json)
+        .bind(&ownership_anchor_event_id)
         .bind(archived_at.map(fmt_dt))
         .bind(fmt_dt(now))
         .bind(id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
 
         Ok(Task {
             id: current.id,
@@ -852,6 +1211,8 @@ impl Store {
             paused,
             snoozed_until,
             due_override_at,
+            due_override,
+            ownership_anchor_event_id,
             archived_at,
             created_at: current.created_at,
             updated_at: now,
@@ -1049,6 +1410,826 @@ impl Store {
         self.get_task_event(event_id)
             .await?
             .ok_or_else(|| StoreError::NotFound(format!("task_event {event_id}")))
+    }
+
+    /// Atomically projects the current occurrence, checks duplicate completion on one-off tasks,
+    /// records a `Completed` or `Skipped` event with undo metadata, and updates task state
+    /// (rotation, snooze, due override) in a single `BEGIN IMMEDIATE` transaction.
+    ///
+    /// When `action_idempotency_key` is provided and was already applied, returns `Ok(None)`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn complete_or_skip_task_atomic(
+        &self,
+        task_id: &str,
+        kind: TaskEventKind,
+        actor_user_id: Option<String>,
+        occurred_at: DateTime<Utc>,
+        note: Option<String>,
+        tz: Tz,
+        action_idempotency_key: Option<&str>,
+    ) -> StoreResult<Option<(Task, TaskEvent)>> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        if let Some(key) = action_idempotency_key {
+            let existing_event_id: Option<Option<String>> = sqlx::query_scalar(
+                "SELECT result_event_id FROM rule_action_idempotency WHERE action_key = ?",
+            )
+            .bind(key)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if let Some(maybe_ev_id) = existing_event_id {
+                if let Some(ev_id) = maybe_ev_id {
+                    let task_row = sqlx::query(
+                        "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
+                                paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id, archived_at, created_at, updated_at
+                         FROM tasks WHERE id = ?",
+                    )
+                    .bind(task_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    let ev_row = sqlx::query(
+                        "SELECT id, task_id, task_title, kind, actor_user_id, occurred_at,
+                                for_occurrence_date, note, undone_at
+                         FROM task_events WHERE id = ?",
+                    )
+                    .bind(&ev_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    tx.commit().await.map_err(map_sqlx_error)?;
+                    if let (Some(tr), Some(er)) = (task_row, ev_row) {
+                        return Ok(Some((parse_task_row(&tr)?, parse_task_event_row(&er)?)));
+                    }
+                    return Ok(None);
+                }
+                tx.commit().await.map_err(map_sqlx_error)?;
+                return Ok(None);
+            }
+        }
+
+        let task_row = sqlx::query(
+            "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id, archived_at, created_at, updated_at
+             FROM tasks WHERE id = ?",
+        )
+        .bind(task_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let task = match task_row {
+            Some(ref r) => parse_task_row(r)?,
+            None => return Err(StoreError::NotFound(format!("task {task_id}"))),
+        };
+
+        let event_rows = sqlx::query(
+            "SELECT id, task_id, task_title, kind, actor_user_id, occurred_at,
+                    for_occurrence_date, note, undone_at
+             FROM task_events
+             WHERE task_id = ?
+             ORDER BY occurred_at ASC, id ASC",
+        )
+        .bind(task_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let events: Vec<TaskEvent> = event_rows
+            .iter()
+            .map(parse_task_event_row)
+            .collect::<StoreResult<Vec<_>>>()?;
+
+        let away_rows = sqlx::query(
+            "SELECT id, label, start_date, end_date, created_at
+             FROM away_periods
+             ORDER BY start_date ASC, id ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let away: Vec<AwayPeriod> = away_rows
+            .iter()
+            .map(parse_away_period_row)
+            .collect::<StoreResult<Vec<_>>>()?;
+
+        if task.archived_at.is_some() {
+            return Err(StoreError::Conflict("already_completed".to_string()));
+        }
+
+        let active_override = task
+            .due_override
+            .or_else(|| task.due_override_at.map(|at| DueOverride::At { at }));
+
+        if matches!(task.schedule, Schedule::Once { .. }) {
+            let has_active_action = events.iter().any(|e| {
+                e.undone_at.is_none()
+                    && matches!(e.kind, TaskEventKind::Completed | TaskEventKind::Skipped)
+            });
+            let has_unsatisfied_override = active_override.is_some_and(|ov| {
+                !events.iter().any(|e| {
+                    e.undone_at.is_none()
+                        && matches!(e.kind, TaskEventKind::Completed | TaskEventKind::Skipped)
+                        && match ov {
+                            DueOverride::Date { date } => {
+                                local_date_in_tz(e.occurred_at, tz) >= date
+                            }
+                            DueOverride::At { at } => e.occurred_at >= at,
+                        }
+                })
+            });
+            if has_active_action && !has_unsatisfied_override {
+                return Err(StoreError::Conflict("already_completed".to_string()));
+            }
+        }
+
+        let current_proj = project_task(&task, &events, &away, occurred_at, tz);
+
+        let for_occurrence_date =
+            if matches!(task.schedule, Schedule::Calendar { .. }) && active_override.is_none() {
+                current_proj
+                    .open_occurrence_dates
+                    .first()
+                    .copied()
+                    .or(current_proj.next_due_date)
+            } else {
+                None
+            };
+
+        let override_satisfied = active_override.is_some_and(|ov| match ov {
+            DueOverride::Date { date } => local_date_in_tz(occurred_at, tz) >= date,
+            DueOverride::At { at } => occurred_at >= at,
+        });
+        let (next_due_override, next_due_override_at) = if override_satisfied {
+            (None, None)
+        } else {
+            (active_override, task.due_override_at)
+        };
+        let next_due_override_json = next_due_override
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+
+        let event_id = new_id();
+        sqlx::query(
+            "INSERT INTO task_events (
+                id, task_id, task_title, kind, actor_user_id, occurred_at,
+                for_occurrence_date, note, undone_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+        )
+        .bind(&event_id)
+        .bind(&task.id)
+        .bind(&task.title)
+        .bind(event_kind_to_str(kind))
+        .bind(&actor_user_id)
+        .bind(fmt_dt(occurred_at))
+        .bind(for_occurrence_date.map(fmt_date))
+        .bind(&note)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        let updated_at = Utc::now();
+        sqlx::query(
+            "UPDATE tasks
+             SET snoozed_until = NULL, due_override_at = ?, due_override_json = ?, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(next_due_override_at.map(fmt_dt))
+        .bind(&next_due_override_json)
+        .bind(fmt_dt(updated_at))
+        .bind(&task.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        if let Some(key) = action_idempotency_key {
+            sqlx::query(
+                "INSERT INTO rule_action_idempotency (action_key, applied_at, result_event_id)
+                 VALUES (?, ?, ?)",
+            )
+            .bind(key)
+            .bind(fmt_dt(occurred_at))
+            .bind(&event_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        }
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+
+        let updated_task = Task {
+            snoozed_until: None,
+            due_override_at: next_due_override_at,
+            due_override: next_due_override,
+            updated_at,
+            ..task
+        };
+        let event = TaskEvent {
+            id: event_id,
+            task_id: updated_task.id.clone(),
+            task_title: updated_task.title.clone(),
+            kind,
+            actor_user_id,
+            occurred_at,
+            for_occurrence_date,
+            note,
+            undone_at: None,
+        };
+        Ok(Some((updated_task, event)))
+    }
+
+    /// Atomically snoozes a task and records a `Snoozed` event with prior/applied snooze bounds.
+    ///
+    /// When `action_idempotency_key` is provided and was already applied, returns `Ok(None)`.
+    pub async fn snooze_task_atomic(
+        &self,
+        task_id: &str,
+        actor_user_id: Option<String>,
+        until: DateTime<Utc>,
+        occurred_at: DateTime<Utc>,
+        note: Option<String>,
+        action_idempotency_key: Option<&str>,
+    ) -> StoreResult<Option<(Task, TaskEvent)>> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        if let Some(key) = action_idempotency_key {
+            let claimed = sqlx::query(
+                "INSERT OR IGNORE INTO rule_action_idempotency (action_key, applied_at)
+                 VALUES (?, ?)",
+            )
+            .bind(key)
+            .bind(fmt_dt(occurred_at))
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if claimed.rows_affected() == 0 {
+                tx.commit().await.map_err(map_sqlx_error)?;
+                return Ok(None);
+            }
+        }
+
+        let task_row = sqlx::query(
+            "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id, archived_at, created_at, updated_at
+             FROM tasks WHERE id = ?",
+        )
+        .bind(task_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let task = match task_row {
+            Some(ref r) => parse_task_row(r)?,
+            None => return Err(StoreError::NotFound(format!("task {task_id}"))),
+        };
+
+        let applied_snoozed_until = fmt_dt(until);
+        let event_id = new_id();
+        sqlx::query(
+            "INSERT INTO task_events (
+                id, task_id, task_title, kind, actor_user_id, occurred_at,
+                for_occurrence_date, note, undone_at, snooze_until
+             ) VALUES (?, ?, ?, 'snoozed', ?, ?, NULL, ?, NULL, ?)",
+        )
+        .bind(&event_id)
+        .bind(&task.id)
+        .bind(&task.title)
+        .bind(&actor_user_id)
+        .bind(fmt_dt(occurred_at))
+        .bind(&note)
+        .bind(&applied_snoozed_until)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        let updated_at = Utc::now();
+        sqlx::query("UPDATE tasks SET snoozed_until = ?, updated_at = ? WHERE id = ?")
+            .bind(&applied_snoozed_until)
+            .bind(fmt_dt(updated_at))
+            .bind(&task.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+
+        let updated_task = Task {
+            snoozed_until: Some(until),
+            updated_at,
+            ..task
+        };
+        let event = TaskEvent {
+            id: event_id,
+            task_id: updated_task.id.clone(),
+            task_title: updated_task.title.clone(),
+            kind: TaskEventKind::Snoozed,
+            actor_user_id,
+            occurred_at,
+            for_occurrence_date: None,
+            note,
+            undone_at: None,
+        };
+        Ok(Some((updated_task, event)))
+    }
+
+    /// Atomically clears a task's snooze and appends an `Unsnoozed` event.
+    pub async fn unsnooze_task_atomic(
+        &self,
+        task_id: &str,
+        actor_user_id: Option<String>,
+        occurred_at: DateTime<Utc>,
+    ) -> StoreResult<Task> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let task_row = sqlx::query(
+            "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id,
+                    archived_at, created_at, updated_at
+             FROM tasks WHERE id = ?",
+        )
+        .bind(task_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let task = match task_row {
+            Some(ref r) => parse_task_row(r)?,
+            None => return Err(StoreError::NotFound(format!("task {task_id}"))),
+        };
+
+        let event_id = new_id();
+        sqlx::query(
+            "INSERT INTO task_events (
+                id, task_id, task_title, kind, actor_user_id, occurred_at,
+                for_occurrence_date, note, undone_at
+             ) VALUES (?, ?, ?, 'unsnoozed', ?, ?, NULL, NULL, NULL)",
+        )
+        .bind(&event_id)
+        .bind(&task.id)
+        .bind(&task.title)
+        .bind(&actor_user_id)
+        .bind(fmt_dt(occurred_at))
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        let updated_at = Utc::now();
+        sqlx::query("UPDATE tasks SET snoozed_until = NULL, updated_at = ? WHERE id = ?")
+            .bind(fmt_dt(updated_at))
+            .bind(&task.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+
+        Ok(Task {
+            snoozed_until: None,
+            updated_at,
+            ..task
+        })
+    }
+
+    /// Atomically marks a task event undone and recomputes event-derived task state
+    /// (`snoozed_until` and `due_override`) directly from the remaining active events.
+    ///
+    /// Rotating ownership is derived purely by `horologia_core::effective_ownership` from
+    /// active `Completed` events after `ownership_anchor_event_id`, so undo never needs
+    /// to reverse-patch stored ownership snapshots.
+    pub async fn undo_task_event_atomic(
+        &self,
+        task_id: &str,
+        event_id: &str,
+        undone_at: DateTime<Utc>,
+    ) -> StoreResult<(Task, TaskEvent)> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let task_row = sqlx::query(
+            "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id,
+                    archived_at, created_at, updated_at
+             FROM tasks WHERE id = ?",
+        )
+        .bind(task_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let mut task = match task_row {
+            Some(ref r) => parse_task_row(r)?,
+            None => return Err(StoreError::NotFound(format!("task {task_id}"))),
+        };
+
+        let ev_row = sqlx::query(
+            "SELECT id, task_id, task_title, kind, actor_user_id, occurred_at,
+                    for_occurrence_date, note, undone_at
+             FROM task_events WHERE id = ?",
+        )
+        .bind(event_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let ev_row =
+            ev_row.ok_or_else(|| StoreError::NotFound(format!("task_event {event_id}")))?;
+        let mut event = parse_task_event_row(&ev_row)?;
+        if event.task_id != task_id {
+            return Err(StoreError::InvalidInput("event_task_mismatch".to_string()));
+        }
+
+        if event.undone_at.is_none() {
+            sqlx::query("UPDATE task_events SET undone_at = ? WHERE id = ? AND undone_at IS NULL")
+                .bind(fmt_dt(undone_at))
+                .bind(event_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            event.undone_at = Some(undone_at);
+
+            // Recompute active snooze from the latest active snooze-affecting event.
+            let latest_snooze_row = sqlx::query(
+                "SELECT kind, snooze_until
+                 FROM task_events
+                 WHERE task_id = ? AND undone_at IS NULL
+                   AND kind IN ('snoozed', 'unsnoozed', 'completed', 'skipped')
+                 ORDER BY id DESC
+                 LIMIT 1",
+            )
+            .bind(task_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let recomputed_snooze = match latest_snooze_row {
+                Some(ref r) if r.try_get::<String, _>("kind")? == "snoozed" => {
+                    let raw: Option<String> = r.try_get("snooze_until")?;
+                    raw.as_deref().map(parse_dt).transpose()?
+                }
+                _ => None,
+            };
+
+            // Recompute active due override from the latest active override or action event.
+            let latest_override_row = sqlx::query(
+                "SELECT due_override_json
+                 FROM task_events
+                 WHERE task_id = ? AND undone_at IS NULL
+                   AND (due_override_json IS NOT NULL OR kind IN ('completed', 'skipped'))
+                 ORDER BY id DESC
+                 LIMIT 1",
+            )
+            .bind(task_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let recomputed_override: Option<DueOverride> = match latest_override_row {
+                Some(ref r) => {
+                    let raw: Option<String> = r.try_get("due_override_json")?;
+                    raw.as_deref().map(serde_json::from_str).transpose()?
+                }
+                None => None,
+            };
+            let recomputed_override_at = match recomputed_override {
+                Some(DueOverride::At { at }) => Some(at),
+                _ => None,
+            };
+            let recomputed_override_json = recomputed_override
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?;
+
+            let updated_at = Utc::now();
+            sqlx::query(
+                "UPDATE tasks
+                 SET snoozed_until = ?, due_override_at = ?, due_override_json = ?, updated_at = ?
+                 WHERE id = ?",
+            )
+            .bind(recomputed_snooze.map(fmt_dt))
+            .bind(recomputed_override_at.map(fmt_dt))
+            .bind(&recomputed_override_json)
+            .bind(fmt_dt(updated_at))
+            .bind(&task.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            task.snoozed_until = recomputed_snooze;
+            task.due_override_at = recomputed_override_at;
+            task.due_override = recomputed_override;
+            task.updated_at = updated_at;
+        }
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok((task, event))
+    }
+
+    /// Atomically spawns a task and claims `action_key` in the same SQLite transaction.
+    /// Returns `Ok(None)` if `action_key` was already applied.
+    pub async fn spawn_task_with_idempotency(
+        &self,
+        action_key: &str,
+        input: NewTask,
+        note: Option<String>,
+        now: DateTime<Utc>,
+    ) -> StoreResult<Option<Task>> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let claimed = sqlx::query(
+            "INSERT OR IGNORE INTO rule_action_idempotency (action_key, applied_at)
+             VALUES (?, ?)",
+        )
+        .bind(action_key)
+        .bind(fmt_dt(now))
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        if claimed.rows_affected() == 0 {
+            tx.commit().await.map_err(map_sqlx_error)?;
+            return Ok(None);
+        }
+
+        let base = input
+            .slug
+            .as_deref()
+            .map(slugify)
+            .unwrap_or_else(|| slugify(&input.title));
+        let mut slug = base.clone();
+        for suffix in 2..=1000 {
+            let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE slug = ?")
+                .bind(&slug)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            if exists == 0 {
+                break;
+            }
+            slug = format!("{base}-{suffix}");
+        }
+
+        let id = new_id();
+        let ownership_json = serde_json::to_string(&input.ownership)?;
+        let schedule_json = serde_json::to_string(&input.schedule)?;
+        let modifiers_json = serde_json::to_string(&input.modifiers)?;
+
+        let due_override = input.due_override_at.map(|at| DueOverride::At { at });
+        let due_override_json = due_override
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+
+        sqlx::query(
+            "INSERT INTO tasks (
+                id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
+                paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id,
+                archived_at, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, NULL, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&slug)
+        .bind(&input.title)
+        .bind(&input.notes)
+        .bind(&input.area_id)
+        .bind(&ownership_json)
+        .bind(&schedule_json)
+        .bind(&modifiers_json)
+        .bind(bool_to_int(input.paused))
+        .bind(input.due_override_at.map(fmt_dt))
+        .bind(&due_override_json)
+        .bind(fmt_dt(now))
+        .bind(fmt_dt(now))
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        let event_id = new_id();
+        let event_note = note.unwrap_or_else(|| "Spawned by rule".to_string());
+        sqlx::query(
+            "INSERT INTO task_events (
+                id, task_id, task_title, kind, actor_user_id, occurred_at,
+                for_occurrence_date, note, undone_at, due_override_json
+             ) VALUES (?, ?, ?, 'rule_triggered', NULL, ?, NULL, ?, NULL, ?)",
+        )
+        .bind(&event_id)
+        .bind(&id)
+        .bind(&input.title)
+        .bind(fmt_dt(now))
+        .bind(&event_note)
+        .bind(&due_override_json)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(Some(Task {
+            id,
+            slug,
+            title: input.title,
+            notes: input.notes,
+            area_id: input.area_id,
+            ownership: input.ownership,
+            schedule: input.schedule,
+            modifiers: input.modifiers,
+            paused: input.paused,
+            snoozed_until: None,
+            due_override_at: input.due_override_at,
+            due_override,
+            ownership_anchor_event_id: None,
+            archived_at: None,
+            created_at: now,
+            updated_at: now,
+        }))
+    }
+
+    /// Atomically applies a rule's `schedule_task` mutation and claims `action_key`,
+    /// preserving any existing user snooze.
+    pub async fn schedule_task_with_idempotency(
+        &self,
+        action_key: &str,
+        task_id: &str,
+        due_override: DueOverride,
+        assignee: Option<Ownership>,
+        note: Option<String>,
+        now: DateTime<Utc>,
+    ) -> StoreResult<Option<Task>> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let claimed = sqlx::query(
+            "INSERT OR IGNORE INTO rule_action_idempotency (action_key, applied_at)
+             VALUES (?, ?)",
+        )
+        .bind(action_key)
+        .bind(fmt_dt(now))
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        if claimed.rows_affected() == 0 {
+            tx.commit().await.map_err(map_sqlx_error)?;
+            return Ok(None);
+        }
+
+        let task_row = sqlx::query(
+            "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id,
+                    archived_at, created_at, updated_at
+             FROM tasks WHERE id = ?",
+        )
+        .bind(task_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let mut task = match task_row {
+            Some(ref r) => parse_task_row(r)?,
+            None => return Err(StoreError::NotFound(format!("task {task_id}"))),
+        };
+
+        let event_id = new_id();
+        if let Some(ownership) = assignee {
+            task.ownership = ownership;
+            task.ownership_anchor_event_id = Some(event_id.clone());
+        }
+        let due_override_at = match due_override {
+            DueOverride::At { at } => Some(at),
+            DueOverride::Date { .. } => None,
+        };
+        let due_override_json = serde_json::to_string(&due_override)?;
+        task.due_override_at = due_override_at;
+        task.due_override = Some(due_override);
+        task.updated_at = now;
+
+        let ownership_json = serde_json::to_string(&task.ownership)?;
+        sqlx::query(
+            "UPDATE tasks
+             SET ownership_json = ?, ownership_anchor_event_id = ?,
+                 due_override_at = ?, due_override_json = ?, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(&ownership_json)
+        .bind(&task.ownership_anchor_event_id)
+        .bind(due_override_at.map(fmt_dt))
+        .bind(&due_override_json)
+        .bind(fmt_dt(now))
+        .bind(&task.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        sqlx::query(
+            "INSERT INTO task_events (
+                id, task_id, task_title, kind, actor_user_id, occurred_at,
+                for_occurrence_date, note, undone_at, due_override_json
+             ) VALUES (?, ?, ?, 'rule_triggered', NULL, ?, NULL, ?, NULL, ?)",
+        )
+        .bind(&event_id)
+        .bind(&task.id)
+        .bind(&task.title)
+        .bind(fmt_dt(now))
+        .bind(&note)
+        .bind(&due_override_json)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(Some(task))
+    }
+
+    /// Atomically applies a rule's `reassign_task` mutation and claims `action_key`.
+    pub async fn reassign_task_with_idempotency(
+        &self,
+        action_key: &str,
+        task_id: &str,
+        ownership: Ownership,
+        note: Option<String>,
+        now: DateTime<Utc>,
+    ) -> StoreResult<Option<Task>> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let claimed = sqlx::query(
+            "INSERT OR IGNORE INTO rule_action_idempotency (action_key, applied_at)
+             VALUES (?, ?)",
+        )
+        .bind(action_key)
+        .bind(fmt_dt(now))
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        if claimed.rows_affected() == 0 {
+            tx.commit().await.map_err(map_sqlx_error)?;
+            return Ok(None);
+        }
+
+        let task_row = sqlx::query(
+            "SELECT id, slug, title, notes, area_id, ownership_json, schedule_json, modifiers_json,
+                    paused, snoozed_until, due_override_at, due_override_json, ownership_anchor_event_id,
+                    archived_at, created_at, updated_at
+             FROM tasks WHERE id = ?",
+        )
+        .bind(task_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let mut task = match task_row {
+            Some(ref r) => parse_task_row(r)?,
+            None => return Err(StoreError::NotFound(format!("task {task_id}"))),
+        };
+
+        let event_id = new_id();
+        task.ownership = ownership;
+        task.ownership_anchor_event_id = Some(event_id.clone());
+        task.updated_at = now;
+        let ownership_json = serde_json::to_string(&task.ownership)?;
+        sqlx::query(
+            "UPDATE tasks
+             SET ownership_json = ?, ownership_anchor_event_id = ?, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(&ownership_json)
+        .bind(&task.ownership_anchor_event_id)
+        .bind(fmt_dt(now))
+        .bind(&task.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        sqlx::query(
+            "INSERT INTO task_events (
+                id, task_id, task_title, kind, actor_user_id, occurred_at,
+                for_occurrence_date, note, undone_at
+             ) VALUES (?, ?, ?, 'rule_triggered', NULL, ?, NULL, ?, NULL)",
+        )
+        .bind(&event_id)
+        .bind(&task.id)
+        .bind(&task.title)
+        .bind(fmt_dt(now))
+        .bind(&note)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(Some(task))
     }
 
     // -------------------------------------------------------------------------
@@ -1551,6 +2732,146 @@ impl Store {
         Ok(count > 0)
     }
 
+    pub async fn get_pending_rule_run(
+        &self,
+        idempotency_key: &str,
+    ) -> StoreResult<Option<PendingRuleRun>> {
+        let row = sqlx::query(
+            "SELECT idempotency_key, rule_id, rule_name, hook, trigger_ref, actions_json, cascade_guard_json, occurred_at
+             FROM rule_pending_runs
+             WHERE idempotency_key = ?",
+        )
+        .bind(idempotency_key)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        row.as_ref().map(parse_pending_rule_run_row).transpose()
+    }
+
+    /// Persists a frozen action list for an in-flight rule run if not already stored,
+    /// returning the canonical stored row so crash retries replay the exact same actions.
+    pub async fn upsert_pending_rule_run(
+        &self,
+        run: &PendingRuleRun,
+    ) -> StoreResult<PendingRuleRun> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        sqlx::query(
+            "INSERT OR IGNORE INTO rule_pending_runs (
+                idempotency_key, rule_id, rule_name, hook, trigger_ref, actions_json, cascade_guard_json, occurred_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&run.idempotency_key)
+        .bind(&run.rule_id)
+        .bind(&run.rule_name)
+        .bind(&run.hook)
+        .bind(&run.trigger_ref)
+        .bind(&run.actions_json)
+        .bind(&run.cascade_guard_json)
+        .bind(fmt_dt(run.occurred_at))
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        let row = sqlx::query(
+            "SELECT idempotency_key, rule_id, rule_name, hook, trigger_ref, actions_json, cascade_guard_json, occurred_at
+             FROM rule_pending_runs
+             WHERE idempotency_key = ?",
+        )
+        .bind(&run.idempotency_key)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        let stored = parse_pending_rule_run_row(&row)?;
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(stored)
+    }
+
+    pub async fn list_pending_rule_runs(&self) -> StoreResult<Vec<PendingRuleRun>> {
+        let rows = sqlx::query(
+            "SELECT idempotency_key, rule_id, rule_name, hook, trigger_ref, actions_json, cascade_guard_json, occurred_at
+             FROM rule_pending_runs
+             ORDER BY occurred_at ASC, idempotency_key ASC",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        rows.iter().map(parse_pending_rule_run_row).collect()
+    }
+
+    /// Atomically records the completed rule execution and clears any matching pending outbox row.
+    pub async fn complete_pending_rule_run(
+        &self,
+        input: NewRuleExecution,
+    ) -> StoreResult<RuleExecutionRecord> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let id = new_id();
+        sqlx::query(
+            "INSERT OR IGNORE INTO rule_executions (
+                id, rule_id, rule_name, hook, shadow, actions_json, error, idempotency_key, occurred_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&input.rule_id)
+        .bind(&input.rule_name)
+        .bind(&input.hook)
+        .bind(bool_to_int(input.shadow))
+        .bind(&input.actions_json)
+        .bind(&input.error)
+        .bind(&input.idempotency_key)
+        .bind(fmt_dt(input.occurred_at))
+        .execute(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        if let Some(ref key) = input.idempotency_key {
+            sqlx::query("DELETE FROM rule_pending_runs WHERE idempotency_key = ?")
+                .bind(key)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_sqlx_error)?;
+        }
+
+        let record = if let Some(ref key) = input.idempotency_key {
+            let row = sqlx::query(
+                "SELECT id, rule_id, rule_name, hook, shadow, actions_json, error, occurred_at
+                 FROM rule_executions
+                 WHERE idempotency_key = ?",
+            )
+            .bind(key)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            parse_rule_execution_row(&row)?
+        } else {
+            RuleExecutionRecord {
+                id,
+                rule_id: input.rule_id,
+                rule_name: input.rule_name,
+                hook: input.hook,
+                shadow: input.shadow,
+                actions_json: input.actions_json,
+                error: input.error,
+                occurred_at: input.occurred_at,
+            }
+        };
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(record)
+    }
+
     pub async fn record_rule_execution(
         &self,
         input: NewRuleExecution,
@@ -1779,9 +3100,17 @@ fn parse_task_row(row: &SqliteRow) -> StoreResult<Task> {
     let modifiers_raw: String = row.try_get("modifiers_json")?;
     let snoozed_raw: Option<String> = row.try_get("snoozed_until")?;
     let override_raw: Option<String> = row.try_get("due_override_at")?;
+    let override_json_raw: Option<String> = row.try_get("due_override_json")?;
+    let ownership_anchor_event_id: Option<String> = row.try_get("ownership_anchor_event_id")?;
     let archived_raw: Option<String> = row.try_get("archived_at")?;
     let created_raw: String = row.try_get("created_at")?;
     let updated_raw: String = row.try_get("updated_at")?;
+
+    let due_override_at = override_raw.as_deref().map(parse_dt).transpose()?;
+    let due_override: Option<DueOverride> = match override_json_raw.as_deref() {
+        Some(raw) => Some(serde_json::from_str(raw)?),
+        None => due_override_at.map(|at| DueOverride::At { at }),
+    };
 
     Ok(Task {
         id: row.try_get("id")?,
@@ -1794,7 +3123,9 @@ fn parse_task_row(row: &SqliteRow) -> StoreResult<Task> {
         modifiers: serde_json::from_str(&modifiers_raw)?,
         paused: row.try_get::<i64, _>("paused")? != 0,
         snoozed_until: snoozed_raw.as_deref().map(parse_dt).transpose()?,
-        due_override_at: override_raw.as_deref().map(parse_dt).transpose()?,
+        due_override_at,
+        due_override,
+        ownership_anchor_event_id,
         archived_at: archived_raw.as_deref().map(parse_dt).transpose()?,
         created_at: parse_dt(&created_raw)?,
         updated_at: parse_dt(&updated_raw)?,
@@ -1875,6 +3206,20 @@ fn parse_rule_execution_row(row: &SqliteRow) -> StoreResult<RuleExecutionRecord>
         shadow: row.try_get::<i64, _>("shadow")? != 0,
         actions_json: row.try_get("actions_json")?,
         error: row.try_get("error")?,
+        occurred_at: parse_dt(&occurred_raw)?,
+    })
+}
+
+fn parse_pending_rule_run_row(row: &SqliteRow) -> StoreResult<PendingRuleRun> {
+    let occurred_raw: String = row.try_get("occurred_at")?;
+    Ok(PendingRuleRun {
+        idempotency_key: row.try_get("idempotency_key")?,
+        rule_id: row.try_get("rule_id")?,
+        rule_name: row.try_get("rule_name")?,
+        hook: row.try_get("hook")?,
+        trigger_ref: row.try_get("trigger_ref")?,
+        actions_json: row.try_get("actions_json")?,
+        cascade_guard_json: row.try_get("cascade_guard_json")?,
         occurred_at: parse_dt(&occurred_raw)?,
     })
 }

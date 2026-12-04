@@ -148,21 +148,24 @@ function buildMissedStops(
 export function SchedulePreview({
   schedule,
   modifiers,
+  anchorFallbackDate,
 }: {
   schedule: Schedule;
   modifiers: TaskModifiers;
+  anchorFallbackDate?: string;
 }) {
   const [view, setView] = useState<PreviewView>("on_time");
   const body = useMemo<SchedulePreviewRequest>(
     () => ({
       schedule,
       modifiers,
+      anchorFallbackDate,
       count: 5,
       simulateLateDays: 3,
       simulateMissCount: 2,
       includeActiveAwayPeriods: true,
     }),
-    [schedule, modifiers],
+    [schedule, modifiers, anchorFallbackDate],
   );
   const key = JSON.stringify(body);
   const [debounced, setDebounced] = useState({ key, body });

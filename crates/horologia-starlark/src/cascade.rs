@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::types::{RuleAction, RuleHook, StarlarkError};
@@ -8,7 +9,7 @@ use crate::types::{RuleAction, RuleHook, StarlarkError};
 pub const MAX_CASCADE_DEPTH: usize = 4;
 
 /// Unique key identifying a single `(rule_id, task_slug, hook)` evaluation in a cascade.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CascadeKey {
     pub rule_id: String,
     pub task_slug: String,
@@ -16,7 +17,7 @@ pub struct CascadeKey {
 }
 
 /// Guards rule execution against runaway cascades, cycles, and duplicate idempotent actions.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CascadeGuard {
     max_depth: usize,
     depth: usize,
@@ -124,6 +125,39 @@ impl CascadeGuard {
             rule_id,
             hook.fn_name(),
             action.action_kind(),
+            &digest[..24]
+        )
+    }
+
+    /// Builds a clock-independent idempotency key for the `slot`-th action emitted by
+    /// `(rule_id, hook, trigger_ref)`.
+    ///
+    /// Because this omits volatile action fields (such as timestamps computed from `ctx.now()`),
+    /// reevaluating a rule after a crash produces the same key and avoids duplicating actions.
+    pub fn action_slot_key(
+        rule_id: &str,
+        hook: RuleHook,
+        trigger_ref: &str,
+        slot: usize,
+        action_kind: &str,
+    ) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(rule_id.as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(hook.fn_name().as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(trigger_ref.as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(slot.to_string().as_bytes());
+        hasher.update(b"\x1f");
+        hasher.update(action_kind.as_bytes());
+        let digest = hex::encode(hasher.finalize());
+        format!(
+            "horo-slot:{}:{}:{}:{}:{}",
+            rule_id,
+            hook.fn_name(),
+            slot,
+            action_kind,
             &digest[..24]
         )
     }

@@ -1578,6 +1578,7 @@ name = "horologia-store"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "chrono-tz",
  "horologia-core",
  "serde_json",
  "sqlx",

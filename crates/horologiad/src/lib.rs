@@ -9,7 +9,6 @@ pub mod state;
 pub mod validation;
 
 use axum::Router;
-use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
@@ -17,7 +16,7 @@ pub use config::Config;
 pub use state::AppState;
 
 /// Builds the full Horologia Axum router, including `/api/v1`, optional static SPA serving,
-/// CORS, and structured HTTP request tracing.
+/// and structured HTTP request tracing.
 pub fn build_router(state: AppState) -> Router {
     let web_dir = state.web_dir.clone();
 
@@ -38,14 +37,5 @@ pub fn build_router(state: AppState) -> Router {
         router = router.fallback_service(serve_dir);
     }
 
-    let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::mirror_request())
-        .allow_methods(AllowMethods::mirror_request())
-        .allow_headers(AllowHeaders::mirror_request())
-        .allow_credentials(true);
-
-    router
-        .with_state(state)
-        .layer(cors)
-        .layer(TraceLayer::new_for_http())
+    router.with_state(state).layer(TraceLayer::new_for_http())
 }

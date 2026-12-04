@@ -7,6 +7,7 @@ using TypeSpec.Http;
 @server("/api/v1", "Horologia API v1")
 namespace Horologia;
 
+@error
 model ApiError {
   error: string;
   code: string;
@@ -449,6 +450,7 @@ model SchedulePreviewRequest {
   schedule: Schedule;
   modifiers?: TaskModifiers;
   startDate?: plainDate;
+  anchorFallbackDate?: plainDate;
   count?: int32;
   simulateLateDays?: int32;
   simulateMissCount?: int32;

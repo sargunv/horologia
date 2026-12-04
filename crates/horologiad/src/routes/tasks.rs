@@ -6,11 +6,11 @@ use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use horologia_core::{
     Ownership, RuleExecutionRecord, Schedule, SimulateTriggerKind, Task, TaskEvent, TaskEventKind,
-    TaskModifiers, TaskStatusBucket, TaskWithProjection, advance_ownership, project_task,
+    TaskModifiers, TaskStatusBucket, TaskWithProjection, effective_ownership, project_task,
     sort_projected_tasks,
 };
 use horologia_starlark::{CascadeGuard, RuleHook, RuleTriggerEvent};
-use horologia_store::{NewTask, NewTaskEvent, UpdateTask};
+use horologia_store::{NewTask, NewTaskEvent, StoreError, UpdateTask};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AuthUser;
@@ -119,13 +119,14 @@ pub struct TaskActionResponse {
 
 async fn project_single_task(
     state: &AppState,
-    task: Task,
+    mut task: Task,
     now: DateTime<Utc>,
 ) -> AppResult<TaskWithProjection> {
     let (_, tz) = state.household_with_tz().await?;
     let events = state.store.list_events_for_task(&task.id).await?;
     let away = state.store.list_away_periods().await?;
     let projection = project_task(&task, &events, &away, now, tz);
+    task.ownership = effective_ownership(&task, &events);
     Ok(TaskWithProjection { task, projection })
 }
 
@@ -166,6 +167,7 @@ pub async fn list(
                 .get(&task.id)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
+            let mut task = task;
             let projection = project_task(&task, task_events, &away, now, tz);
             if !include_archived
                 && projection.bucket == TaskStatusBucket::Completed
@@ -178,6 +180,7 @@ pub async fn list(
             {
                 return None;
             }
+            task.ownership = effective_ownership(&task, task_events);
             Some(TaskWithProjection { task, projection })
         })
         .collect();
@@ -328,12 +331,6 @@ pub async fn complete(
     Path(id): Path<String>,
     OptionalJson(req): OptionalJson<CompleteTaskRequest>,
 ) -> AppResult<Json<TaskActionResponse>> {
-    let task = state
-        .store
-        .get_task(&id)
-        .await?
-        .ok_or_else(|| AppError::not_found(format!("task {id}")))?;
-
     let (_, tz) = state.household_with_tz().await?;
     let completed_at = req.completed_at.unwrap_or_else(Utc::now);
     let actor_id = match req.actor_user_id {
@@ -349,62 +346,25 @@ pub async fn complete(
         None => user.id,
     };
 
-    let events = state.store.list_events_for_task(&task.id).await?;
-    let away = state.store.list_away_periods().await?;
-    let current_proj = project_task(&task, &events, &away, completed_at, tz);
-
-    if matches!(task.schedule, Schedule::Once { .. })
-        && current_proj.bucket == TaskStatusBucket::Completed
-    {
-        return Err(AppError::conflict(
-            "already_completed",
-            "Task is already completed",
-        ));
-    }
-
-    let for_occurrence_date =
-        if matches!(task.schedule, Schedule::Calendar { .. }) && task.due_override_at.is_none() {
-            current_proj
-                .open_occurrence_dates
-                .first()
-                .copied()
-                .or(current_proj.next_due_date)
-        } else {
-            None
-        };
-
-    let event = state
+    let (updated, event) = state
         .store
-        .append_task_event(NewTaskEvent {
-            task_id: task.id.clone(),
-            task_title: task.title.clone(),
-            kind: TaskEventKind::Completed,
-            actor_user_id: Some(actor_id.clone()),
-            occurred_at: completed_at,
-            for_occurrence_date,
-            note: req.note,
-        })
-        .await?;
-
-    let next_ownership = advance_ownership(&task.ownership, Some(&actor_id));
-    let clear_override = if task.due_override_at.is_some_and(|ov| ov <= completed_at) {
-        Some(None)
-    } else {
-        None
-    };
-
-    let updated = state
-        .store
-        .update_task(
-            &task.id,
-            UpdateTask {
-                ownership: Some(next_ownership),
-                snoozed_until: Some(None),
-                due_override_at: clear_override,
-                ..Default::default()
-            },
+        .complete_or_skip_task_atomic(
+            &id,
+            TaskEventKind::Completed,
+            Some(actor_id.clone()),
+            completed_at,
+            req.note,
+            tz,
+            None,
         )
-        .await?;
+        .await
+        .map_err(|err| match err {
+            StoreError::Conflict(ref msg) if msg == "already_completed" => {
+                AppError::conflict("already_completed", "Task is already completed")
+            }
+            other => AppError::from(other),
+        })?
+        .ok_or_else(|| AppError::internal("Action unexpectedly skipped without idempotency key"))?;
 
     let trigger = RuleTriggerEvent::from_task(
         SimulateTriggerKind::Completed,
@@ -423,7 +383,7 @@ pub async fn complete(
     .await?;
 
     // Reload task in case an enabled Starlark rule also mutated it.
-    let final_task = state.store.get_task(&task.id).await?.unwrap_or(updated);
+    let final_task = state.store.get_task(&id).await?.unwrap_or(updated);
     let projected = project_single_task(&state, final_task, Utc::now()).await?;
 
     Ok(Json(TaskActionResponse {
@@ -439,68 +399,28 @@ pub async fn skip(
     Path(id): Path<String>,
     OptionalJson(req): OptionalJson<SkipTaskRequest>,
 ) -> AppResult<Json<TaskActionResponse>> {
-    let task = state
-        .store
-        .get_task(&id)
-        .await?
-        .ok_or_else(|| AppError::not_found(format!("task {id}")))?;
-
     let (_, tz) = state.household_with_tz().await?;
     let now = Utc::now();
-    let events = state.store.list_events_for_task(&task.id).await?;
-    let away = state.store.list_away_periods().await?;
-    let current_proj = project_task(&task, &events, &away, now, tz);
 
-    if matches!(task.schedule, Schedule::Once { .. })
-        && current_proj.bucket == TaskStatusBucket::Completed
-    {
-        return Err(AppError::conflict(
-            "already_completed",
-            "Task is already completed",
-        ));
-    }
-
-    let for_occurrence_date =
-        if matches!(task.schedule, Schedule::Calendar { .. }) && task.due_override_at.is_none() {
-            current_proj
-                .open_occurrence_dates
-                .first()
-                .copied()
-                .or(current_proj.next_due_date)
-        } else {
-            None
-        };
-
-    let event = state
+    let (updated, event) = state
         .store
-        .append_task_event(NewTaskEvent {
-            task_id: task.id.clone(),
-            task_title: task.title.clone(),
-            kind: TaskEventKind::Skipped,
-            actor_user_id: Some(user.id.clone()),
-            occurred_at: now,
-            for_occurrence_date,
-            note: req.note,
-        })
-        .await?;
-
-    let clear_override = if task.due_override_at.is_some_and(|ov| ov <= now) {
-        Some(None)
-    } else {
-        None
-    };
-
-    let updated = state
-        .store
-        .update_task(
-            &task.id,
-            UpdateTask {
-                snoozed_until: Some(None),
-                due_override_at: clear_override,
-                ..Default::default()
-            },
+        .complete_or_skip_task_atomic(
+            &id,
+            TaskEventKind::Skipped,
+            Some(user.id.clone()),
+            now,
+            req.note,
+            tz,
+            None,
         )
-        .await?;
+        .await
+        .map_err(|err| match err {
+            StoreError::Conflict(ref msg) if msg == "already_completed" => {
+                AppError::conflict("already_completed", "Task is already completed")
+            }
+            other => AppError::from(other),
+        })?
+        .ok_or_else(|| AppError::internal("Action unexpectedly skipped without idempotency key"))?;
 
     let trigger =
         RuleTriggerEvent::from_task(SimulateTriggerKind::Skipped, &updated, Some(user.id), now);
@@ -514,7 +434,7 @@ pub async fn skip(
     )
     .await?;
 
-    let final_task = state.store.get_task(&task.id).await?.unwrap_or(updated);
+    let final_task = state.store.get_task(&id).await?.unwrap_or(updated);
     let projected = project_single_task(&state, final_task, Utc::now()).await?;
 
     Ok(Json(TaskActionResponse {
@@ -530,30 +450,12 @@ pub async fn snooze(
     Path(id): Path<String>,
     AppJson(req): AppJson<SnoozeTaskRequest>,
 ) -> AppResult<Json<TaskActionResponse>> {
-    let task = state
-        .store
-        .get_task(&id)
-        .await?
-        .ok_or_else(|| AppError::not_found(format!("task {id}")))?;
-
     let now = Utc::now();
-    let updated = state
+    let (updated, event) = state
         .store
-        .set_task_snooze(&task.id, Some(req.until))
-        .await?;
-
-    let event = state
-        .store
-        .append_task_event(NewTaskEvent {
-            task_id: task.id.clone(),
-            task_title: task.title.clone(),
-            kind: TaskEventKind::Snoozed,
-            actor_user_id: Some(user.id),
-            occurred_at: now,
-            for_occurrence_date: None,
-            note: req.note,
-        })
-        .await?;
+        .snooze_task_atomic(&id, Some(user.id), req.until, now, req.note, None)
+        .await?
+        .ok_or_else(|| AppError::internal("Snooze unexpectedly skipped without idempotency key"))?;
 
     let projected = project_single_task(&state, updated, Utc::now()).await?;
     Ok(Json(TaskActionResponse {
@@ -568,26 +470,10 @@ pub async fn unsnooze(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<TaskWithProjection>> {
-    let task = state
-        .store
-        .get_task(&id)
-        .await?
-        .ok_or_else(|| AppError::not_found(format!("task {id}")))?;
-
     let now = Utc::now();
-    let updated = state.store.set_task_snooze(&task.id, None).await?;
-
-    state
+    let updated = state
         .store
-        .append_task_event(NewTaskEvent {
-            task_id: task.id.clone(),
-            task_title: task.title.clone(),
-            kind: TaskEventKind::Unsnoozed,
-            actor_user_id: Some(user.id),
-            occurred_at: now,
-            for_occurrence_date: None,
-            note: None,
-        })
+        .unsnooze_task_atomic(&id, Some(user.id), now)
         .await?;
 
     let projected = project_single_task(&state, updated, Utc::now()).await?;
@@ -600,33 +486,19 @@ pub async fn undo(
     Path(id): Path<String>,
     AppJson(req): AppJson<UndoTaskEventRequest>,
 ) -> AppResult<Json<TaskWithProjection>> {
-    let mut task = state
+    let (task, _event) = state
         .store
-        .get_task(&id)
-        .await?
-        .ok_or_else(|| AppError::not_found(format!("task {id}")))?;
-
-    let event = state
-        .store
-        .get_task_event(&req.event_id)
-        .await?
-        .ok_or_else(|| AppError::not_found(format!("task_event {}", req.event_id)))?;
-
-    if event.task_id != id {
-        return Err(AppError::bad_request(
-            "event_task_mismatch",
-            "Event does not belong to the specified task",
-        ));
-    }
-
-    state
-        .store
-        .undo_task_event(&req.event_id, Utc::now())
-        .await?;
-
-    if event.kind == TaskEventKind::Snoozed && task.snoozed_until.is_some() {
-        task = state.store.set_task_snooze(&task.id, None).await?;
-    }
+        .undo_task_event_atomic(&id, &req.event_id, Utc::now())
+        .await
+        .map_err(|err| match err {
+            StoreError::InvalidInput(ref msg) if msg == "event_task_mismatch" => {
+                AppError::bad_request(
+                    "event_task_mismatch",
+                    "Event does not belong to the specified task",
+                )
+            }
+            other => AppError::from(other),
+        })?;
 
     let projected = project_single_task(&state, task, Utc::now()).await?;
     Ok(Json(projected))

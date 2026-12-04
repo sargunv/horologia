@@ -43,6 +43,7 @@ async fn main() -> Result<()> {
     let state = AppState::new(store)
         .with_oidc(oidc)
         .with_oidc_auto_register(config.oidc_auto_register)
+        .with_public_url(config.public_url.as_deref())
         .with_auth_policy(
             config.oidc_label.clone(),
             config.oidc_auto_redirect,

@@ -14,7 +14,7 @@ use horologiad::routes::auth::{AuthSessionResponse, AuthStatusResponse};
 use horologiad::routes::health::HealthResponse;
 use horologiad::routes::tasks::TaskActionResponse;
 use horologiad::routes::tokens::CreatedApiTokenResponse;
-use horologiad::rules::run_day_tick;
+use horologiad::rules::{run_day_tick, run_overdue_check};
 use horologiad::{AppState, build_router};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -56,9 +56,14 @@ impl TestApp {
         bearer: Option<&str>,
         body: Option<Value>,
     ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
-        let mut builder = Request::builder().method(method).uri(uri);
+        let mut builder = Request::builder().method(method.clone()).uri(uri);
         if let Some(c) = cookie {
             builder = builder.header(COOKIE, c);
+            if bearer.is_none() && !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) {
+                builder = builder
+                    .header("host", "localhost")
+                    .header("origin", "http://localhost");
+            }
         }
         if let Some(b) = bearer {
             builder = builder.header(AUTHORIZATION, format!("Bearer {b}"));
@@ -1724,10 +1729,40 @@ async fn starlark_lsp_websocket_end_to_end() {
         let _ = axum::serve(listener, router).await;
     });
 
+    // Untrusted cross-site Origin must be rejected on cookie-authenticated WebSocket upgrade
+    let mut bad_stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let bad_handshake = format!(
+        "GET /api/v1/rules/lsp HTTP/1.1\r\n\
+         Host: {addr}\r\n\
+         Origin: https://evil.example\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+         Sec-WebSocket-Version: 13\r\n\
+         Cookie: {cookie}\r\n\r\n"
+    );
+    bad_stream
+        .write_all(bad_handshake.as_bytes())
+        .await
+        .unwrap();
+    let mut bad_buf = Vec::new();
+    let mut byte = [0u8; 1];
+    while !bad_buf.ends_with(b"\r\n\r\n") {
+        bad_stream.read_exact(&mut byte).await.unwrap();
+        bad_buf.push(byte[0]);
+    }
+    let bad_hdr = String::from_utf8_lossy(&bad_buf);
+    assert!(
+        bad_hdr.starts_with("HTTP/1.1 403"),
+        "expected 403 Forbidden for untrusted WS Origin, got: {bad_hdr}"
+    );
+    drop(bad_stream);
+
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     let handshake = format!(
         "GET /api/v1/rules/lsp HTTP/1.1\r\n\
          Host: {addr}\r\n\
+         Origin: http://{addr}\r\n\
          Upgrade: websocket\r\n\
          Connection: Upgrade\r\n\
          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -1921,4 +1956,1563 @@ async fn once_task_cannot_be_double_completed_and_undo_reopens() {
     assert_eq!(status, StatusCode::OK);
     let reopened: TaskWithProjection = parse_json(&body);
     assert_eq!(reopened.projection.bucket, TaskStatusBucket::Anytime);
+}
+
+#[tokio::test]
+async fn sol_security_and_consistency_invariants() {
+    let app = TestApp::new().await;
+    let (admin, admin_cookie) = app.setup_admin().await;
+
+    // S1: Create a non-admin member and verify RBAC on user management
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/users",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "username": "bob",
+                "displayName": "Bob",
+                "password": "bobpassword123",
+                "isAdmin": false
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let bob: User = parse_json(&body);
+
+    let (status, headers, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/auth/login",
+            None,
+            None,
+            Some(json!({ "username": "bob", "password": "bobpassword123" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let bob_cookie = headers
+        .get(SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // Non-admin cannot create users, edit admin, or delete admin
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/users",
+            Some(&bob_cookie),
+            None,
+            Some(json!({ "username": "eve", "displayName": "Eve", "isAdmin": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::PATCH,
+            &format!("/api/v1/users/{}", admin.id),
+            Some(&bob_cookie),
+            None,
+            Some(json!({ "password": "hackedpassword" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::DELETE,
+            &format!("/api/v1/users/{}", admin.id),
+            Some(&bob_cookie),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Non-admin CAN update own display name
+    let (status, _, body) = app
+        .json_request(
+            Method::PATCH,
+            &format!("/api/v1/users/{}", bob.id),
+            Some(&bob_cookie),
+            None,
+            Some(json!({ "displayName": "Robert" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let bob_updated: User = parse_json(&body);
+    assert_eq!(bob_updated.display_name, "Robert");
+
+    // S3: Cookie-authenticated write with untrusted Origin is rejected
+    let bad_origin_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/areas")
+        .header(COOKIE, &admin_cookie)
+        .header("host", "horologia.home.sargunv.dev")
+        .header("origin", "https://evil.example")
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"name":"Evil"}"#))
+        .unwrap();
+    let resp = app.router.clone().oneshot(bad_origin_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    // S6: Extreme interval is rejected with 400 Bad Request
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Overflow",
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 999999999, "unit": "years" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // S8: Undo restores rotating ownership turn and does not clobber a newer snooze
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Dishes",
+                "ownership": {
+                    "kind": "rotating",
+                    "userIds": [admin.id, bob.id],
+                    "nextIndex": 0
+                },
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 1, "unit": "days" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let dishes: TaskWithProjection = parse_json(&body);
+    assert_eq!(
+        dishes.projection.effective_assignee_id.as_deref(),
+        Some(admin.id.as_str())
+    );
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", dishes.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let done_dishes: TaskActionResponse = parse_json(&body);
+    assert_eq!(
+        done_dishes.task.projection.effective_assignee_id.as_deref(),
+        Some(bob.id.as_str())
+    );
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", dishes.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": done_dishes.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let undone_dishes: TaskWithProjection = parse_json(&body);
+    assert_eq!(
+        undone_dishes.projection.effective_assignee_id.as_deref(),
+        Some(admin.id.as_str())
+    );
+
+    // Two snoozes: undoing the OLDER snooze must preserve the NEWER snooze
+    let s1_until = Utc::now() + Duration::days(2);
+    let s2_until = Utc::now() + Duration::days(5);
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/snooze", dishes.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "until": s1_until })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let snooze1: TaskActionResponse = parse_json(&body);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/snooze", dishes.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "until": s2_until })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", dishes.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": snooze1.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let after_old_undo: TaskWithProjection = parse_json(&body);
+    assert_eq!(after_old_undo.projection.bucket, TaskStatusBucket::Snoozed);
+    assert!(after_old_undo.task.snoozed_until.is_some());
+
+    // S10: Live on_overdue dispatch fires once per overdue occurrence
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Pay rent",
+                "schedule": { "kind": "once", "due": "2026-01-01" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let overdue_task: TaskWithProjection = parse_json(&body);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/rules",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "name": "Overdue escalation",
+                "mode": RuleMode::Enabled,
+                "source": format!(
+                    "def on_overdue(ctx, event):\n    if event.task.slug != \"{}\":\n        return []\n    return [reassign_task(task=\"{}\", user=\"bob\", reason=\"overdue\")]\n",
+                    overdue_task.task.slug, overdue_task.task.slug
+                )
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let first_overdue = run_overdue_check(&app.state, Utc::now()).await.unwrap();
+    assert_eq!(first_overdue.len(), 1);
+    let second_overdue = run_overdue_check(&app.state, Utc::now()).await.unwrap();
+    assert_eq!(
+        second_overdue.len(),
+        0,
+        "same overdue occurrence must not re-fire"
+    );
+
+    let refreshed = app
+        .state
+        .store
+        .get_task(&overdue_task.task.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(refreshed.ownership, Ownership::Fixed { user_id: bob.id });
+}
+
+#[tokio::test]
+async fn sol_loop_r2_security_undo_and_rule_invariants() {
+    let app = TestApp::new().await;
+    let (admin, admin_cookie) = app.setup_admin().await;
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/users",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "username": "bob",
+                "displayName": "Bob",
+                "password": "bob-password-123"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let bob: User = parse_json(&body);
+
+    // S3: Cookie-authenticated write with NO Origin/Referer/Sec-Fetch-Site is rejected with 403
+    let missing_origin_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/areas")
+        .header(COOKIE, &admin_cookie)
+        .header("host", "horologia.example.com")
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"name":"NoOrigin"}"#))
+        .unwrap();
+    let resp = app
+        .router
+        .clone()
+        .oneshot(missing_origin_req)
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    // S3: Explicit default port in public_url matches browser Origin omitting default port
+    assert_eq!(
+        horologiad::state::extract_origin("https://horologia.example.com:443/app"),
+        Some("https://horologia.example.com".to_string())
+    );
+    assert_eq!(
+        horologiad::state::extract_origin("http://localhost:80/"),
+        Some("http://localhost".to_string())
+    );
+
+    // S4: __Host- OIDC state cookie on HTTPS & duplicate cookie rejection
+    let mut headers = axum::http::HeaderMap::new();
+    headers.append(
+        COOKIE,
+        "horologia_oidc_state=spoofed; __Host-horologia_oidc_state=real"
+            .parse()
+            .unwrap(),
+    );
+    assert_eq!(
+        horologiad::auth::extract_oidc_state_cookie(&headers, true).as_deref(),
+        Some("real")
+    );
+    let mut dup_headers = axum::http::HeaderMap::new();
+    dup_headers.append(
+        COOKIE,
+        "__Host-horologia_oidc_state=a; __Host-horologia_oidc_state=b"
+            .parse()
+            .unwrap(),
+    );
+    assert_eq!(
+        horologiad::auth::extract_oidc_state_cookie(&dup_headers, true),
+        None
+    );
+
+    // S7: Paused completed one-off task still rejects a second completion with 409
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "One-off paused",
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let one_off: TaskWithProjection = parse_json(&body);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", one_off.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::PATCH,
+            &format!("/api/v1/tasks/{}", one_off.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "paused": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", one_off.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // S8: Undo must not clobber a manual rotation nextIndex edit with the same member list
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Trash",
+                "ownership": {
+                    "kind": "rotating",
+                    "userIds": [admin.id, bob.id],
+                    "nextIndex": 0
+                },
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 1, "unit": "days" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let trash: TaskWithProjection = parse_json(&body);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", trash.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let trash_done: TaskActionResponse = parse_json(&body);
+    // Rotation advanced to nextIndex 1 (bob). Now manually change nextIndex back to 0 (admin).
+    let (status, _, _) = app
+        .json_request(
+            Method::PATCH,
+            &format!("/api/v1/tasks/{}", trash.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "ownership": {
+                    "kind": "rotating",
+                    "userIds": [admin.id, bob.id],
+                    "nextIndex": 0
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Complete again with an older backdated occurredAt -> advances to nextIndex 1 (bob)
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", trash.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "occurredAt": Utc::now() - Duration::hours(6) })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Undoing the FIRST completion must NOT clobber the newer backdated completion's rotation state (bob)
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", trash.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": trash_done.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let after_undo: TaskWithProjection = parse_json(&body);
+    assert_eq!(
+        after_undo.projection.effective_assignee_id.as_deref(),
+        Some(bob.id.as_str())
+    );
+
+    // S17 + S18: schedule_task preserves snoozed_until, and spawn_task records rule name in history note
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Trigger task",
+                "slug": "trigger-task",
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let trigger_task: TaskWithProjection = parse_json(&body);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Snoozed target",
+                "slug": "snoozed-target",
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let snoozed_target: TaskWithProjection = parse_json(&body);
+    let snooze_until = Utc::now() + Duration::days(3);
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/snooze", snoozed_target.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "until": snooze_until })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/rules",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "name": "Laundry follow-up",
+                "mode": RuleMode::Enabled,
+                "source": r#"
+def on_complete(ctx, event):
+    if event.task.slug != "trigger-task":
+        return []
+    return [
+        schedule_task(task="snoozed-target", due_at=ctx.today(), reason="keep snooze"),
+        spawn_task(title="Fold towels", due_at=ctx.today()),
+    ]
+"#
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", trigger_task.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // S17: snoozed_until preserved
+    let target_after = app
+        .state
+        .store
+        .get_task(&snoozed_target.task.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        target_after.snoozed_until.is_some(),
+        "schedule_task must preserve existing snoozed_until"
+    );
+    assert!(target_after.due_override.is_some());
+
+    // S18: spawned task event note includes rule name
+    let all_tasks = app.state.store.list_tasks(true).await.unwrap();
+    let spawned = all_tasks
+        .iter()
+        .find(|t| t.title == "Fold towels")
+        .expect("spawned task");
+    let spawned_events = app
+        .state
+        .store
+        .list_events_for_task(&spawned.id)
+        .await
+        .unwrap();
+    assert!(
+        spawned_events.iter().any(|e| e
+            .note
+            .as_deref()
+            .unwrap_or("")
+            .contains("Laundry follow-up")),
+        "spawned task event note must preserve rule name: {spawned_events:?}"
+    );
+}
+
+#[tokio::test]
+async fn sol_loop_r3_edge_cases() {
+    use chrono::NaiveDate;
+    use horologia_core::{
+        AwayBehavior, MonthDay, SchedulePreviewRequest, SeasonWindow, preview_schedule,
+        project_task,
+    };
+    use horologia_starlark::{CascadeGuard, RuleAction, RuleHook};
+    use horologia_store::PendingRuleRun;
+    use horologiad::rules::resume_pending_rule_runs;
+
+    let app = TestApp::new().await;
+    let (admin, admin_cookie) = app.setup_admin().await;
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/users",
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "username": "bob", "displayName": "Bob" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let bob: User = parse_json(&body);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/users",
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "username": "carol", "displayName": "Carol" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let carol: User = parse_json(&body);
+
+    // S6: Preview rejects out-of-range anchorFallbackDate and engine never panics on NaiveDate::MIN
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/schedules/preview",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "schedule": {
+                    "kind": "calendar",
+                    "pattern": { "kind": "weekly", "everyNWeeks": 2, "weekdays": ["mon"] },
+                    "missPolicy": { "kind": "sticky" }
+                },
+                "anchorFallbackDate": "0001-01-01"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let min_preview = preview_schedule(
+        &SchedulePreviewRequest {
+            schedule: Schedule::Calendar {
+                pattern: CalendarPattern::Weekly {
+                    every_n_weeks: 2,
+                    weekdays: vec![Weekday::Mon],
+                    anchor_date: None,
+                },
+                miss_policy: MissPolicy::Sticky,
+            },
+            modifiers: TaskModifiers::default(),
+            count: Some(3),
+            start_date: Some(NaiveDate::MIN),
+            anchor_fallback_date: Some(NaiveDate::MIN),
+            simulate_late_days: Some(3),
+            simulate_miss_count: None,
+            include_active_away_periods: Some(false),
+        },
+        &[],
+        Utc::now(),
+        chrono_tz::UTC,
+    );
+    assert!(!min_preview.upcoming.is_empty());
+
+    // S8: Undoing two completions oldest-first restores initial rotating turn (admin -> bob -> carol -> undo E1 -> undo E2 -> admin)
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Sweep porch",
+                "ownership": {
+                    "kind": "rotating",
+                    "userIds": [admin.id, bob.id, carol.id],
+                    "nextIndex": 0
+                },
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 1, "unit": "days" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let porch: TaskWithProjection = parse_json(&body);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", porch.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "actorUserId": admin.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let e1: TaskActionResponse = parse_json(&body);
+    assert_eq!(
+        e1.task.projection.effective_assignee_id.as_deref(),
+        Some(bob.id.as_str())
+    );
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", porch.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "actorUserId": bob.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let e2: TaskActionResponse = parse_json(&body);
+    assert_eq!(
+        e2.task.projection.effective_assignee_id.as_deref(),
+        Some(carol.id.as_str())
+    );
+
+    // Undo E1 (older) first -> ownership remains carol because E2 is still active
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", porch.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": e1.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let after_e1_undo: TaskWithProjection = parse_json(&body);
+    assert_eq!(
+        after_e1_undo.projection.effective_assignee_id.as_deref(),
+        Some(carol.id.as_str())
+    );
+
+    // Now undo E2 (newer) -> must walk past already-undone E1 and restore admin (index 0)
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", porch.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": e2.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let after_e2_undo: TaskWithProjection = parse_json(&body);
+    assert_eq!(
+        after_e2_undo.projection.effective_assignee_id.as_deref(),
+        Some(admin.id.as_str())
+    );
+
+    // S9: Crash-recovery outbox resumes frozen action list without reevaluating or shifting slots
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/rules",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "name": "Crash resume rule",
+                "mode": RuleMode::Enabled,
+                "source": "def on_day_tick(ctx, date):\n    return []\n"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let rule: RuleScript = parse_json(&body);
+
+    let frozen_actions = vec![
+        RuleAction::SpawnTask {
+            title: "Task Alpha".to_string(),
+            area: None,
+            due_at: None,
+            assignee: None,
+            notes: String::new(),
+        },
+        RuleAction::SpawnTask {
+            title: "Task Beta".to_string(),
+            area: None,
+            due_at: None,
+            assignee: None,
+            notes: String::new(),
+        },
+    ];
+    let trigger_ref = "2026-12-04";
+    let idem_key = format!("horo:{}:on_day_tick:{trigger_ref}", rule.id);
+    let guard_json = serde_json::to_string(
+        &CascadeGuard::new()
+            .enter_child(&rule.id, trigger_ref, RuleHook::OnDayTick)
+            .unwrap(),
+    )
+    .unwrap();
+    app.state
+        .store
+        .upsert_pending_rule_run(&PendingRuleRun {
+            idempotency_key: idem_key.clone(),
+            rule_id: rule.id.clone(),
+            rule_name: rule.name.clone(),
+            hook: "on_day_tick".to_string(),
+            trigger_ref: trigger_ref.to_string(),
+            actions_json: serde_json::to_string(&frozen_actions).unwrap(),
+            cascade_guard_json: guard_json,
+            occurred_at: Utc::now(),
+        })
+        .await
+        .unwrap();
+    // Simulate crash right after slot 0 ("Task Alpha") was applied
+    let slot0_key =
+        CascadeGuard::action_slot_key(&rule.id, RuleHook::OnDayTick, trigger_ref, 0, "spawn_task");
+    app.state
+        .store
+        .spawn_task_with_idempotency(
+            &slot0_key,
+            horologia_store::NewTask {
+                slug: None,
+                title: "Task Alpha".to_string(),
+                notes: String::new(),
+                area_id: None,
+                ownership: Ownership::Unassigned,
+                schedule: Schedule::Once { due: None },
+                modifiers: TaskModifiers::default(),
+                paused: false,
+                due_override_at: None,
+            },
+            Some("Spawned by rule `Crash resume rule`".to_string()),
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+
+    let resumed = resume_pending_rule_runs(&app.state).await.unwrap();
+    assert_eq!(resumed.len(), 1);
+    assert!(
+        app.state
+            .store
+            .list_pending_rule_runs()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let tasks_after_resume = app.state.store.list_tasks(true).await.unwrap();
+    assert_eq!(
+        tasks_after_resume
+            .iter()
+            .filter(|t| t.title == "Task Alpha")
+            .count(),
+        1,
+        "slot 0 must not duplicate on resume"
+    );
+    assert_eq!(
+        tasks_after_resume
+            .iter()
+            .filter(|t| t.title == "Task Beta")
+            .count(),
+        1,
+        "slot 1 must still execute on resume"
+    );
+
+    // S4: Explicit HTTPS OIDC redirect URL enables secure/__Host- cookies even when PUBLIC_URL is unset
+    let cfg_https_oidc = horologiad::Config {
+        addr: "127.0.0.1:0".to_string(),
+        db: ":memory:".to_string(),
+        web_dir: None,
+        public_url: None,
+        oidc_issuer: Some("https://auth.example.com".to_string()),
+        oidc_client_id: Some("horologia".to_string()),
+        oidc_client_secret: None,
+        oidc_redirect_url: Some("https://horologia.example.com/app/auth/oidc/callback".to_string()),
+        oidc_label: "SSO".to_string(),
+        oidc_auto_redirect: false,
+        oidc_auto_register: true,
+        password_auth_enabled: true,
+    };
+    assert!(cfg_https_oidc.secure_cookies());
+
+    // S12: Dormant-season task returns next_due_date = None when all candidate slots are covered by away
+    let mut seasonal_task = porch.task.clone();
+    seasonal_task.schedule = Schedule::Calendar {
+        pattern: CalendarPattern::Yearly {
+            dates: vec![MonthDay { month: 6, day: 15 }],
+        },
+        miss_policy: MissPolicy::Sticky,
+    };
+    seasonal_task.modifiers = TaskModifiers {
+        season: Some(SeasonWindow {
+            start: MonthDay { month: 6, day: 1 },
+            end: MonthDay { month: 6, day: 30 },
+        }),
+        away_behavior: Some(AwayBehavior::PauseWhileAway),
+        ..TaskModifiers::default()
+    };
+    let long_away = vec![AwayPeriod {
+        id: "away-long".to_string(),
+        label: "Long trip".to_string(),
+        start_date: NaiveDate::from_ymd_opt(2026, 6, 1).unwrap(),
+        end_date: NaiveDate::from_ymd_opt(2199, 12, 31).unwrap(),
+        created_at: Utc::now(),
+    }];
+    let winter_now = NaiveDate::from_ymd_opt(2026, 1, 10)
+        .unwrap()
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+        .and_utc();
+    let dormant_proj = project_task(&seasonal_task, &[], &long_away, winter_now, chrono_tz::UTC);
+    assert_eq!(dormant_proj.bucket, TaskStatusBucket::DormantSeason);
+    assert_eq!(dormant_proj.next_due_date, None);
+
+    // S19: Archived one-off with no prior completion rejects complete/skip with 409
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Archived one-off",
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let archived_one_off: TaskWithProjection = parse_json(&body);
+    let (status, _, _) = app
+        .json_request(
+            Method::PATCH,
+            &format!("/api/v1/tasks/{}", archived_one_off.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "archived": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", archived_one_off.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // S20: Date-only schedule_task override for today projects next_due_at = None and reason = "Today"
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Date-only trigger",
+                "slug": "date-only-trigger",
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let dt_trigger: TaskWithProjection = parse_json(&body);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Date-only target",
+                "slug": "date-only-target",
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let dt_target: TaskWithProjection = parse_json(&body);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/rules",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "name": "Date-only schedule rule",
+                "mode": RuleMode::Enabled,
+                "source": r#"
+def on_complete(ctx, event):
+    if event.task.slug != "date-only-trigger":
+        return []
+    return [schedule_task(task="date-only-target", due_at=ctx.today(), reason="date-only")]
+"#
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", dt_trigger.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::GET,
+            &format!("/api/v1/tasks/{}", dt_target.task.id),
+            Some(&admin_cookie),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let dt_target_after: TaskWithProjection = parse_json(&body);
+    assert_eq!(
+        dt_target_after.projection.bucket,
+        TaskStatusBucket::DueToday
+    );
+    assert_eq!(dt_target_after.projection.next_due_at, None);
+    assert_eq!(dt_target_after.projection.reason, "Today");
+
+    // S21: Explicit RFC3339 midnight timestamp via schedule_task preserves next_due_at
+    let (_, tz) = app.state.household_with_tz().await.unwrap();
+    let local_today = horologia_core::local_date_in_tz(Utc::now(), tz);
+    let local_midnight_utc = horologia_core::start_of_local_day_utc(local_today, tz);
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Explicit midnight trigger",
+                "slug": "explicit-midnight-trigger",
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let midnight_trigger: TaskWithProjection = parse_json(&body);
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Explicit midnight target",
+                "slug": "explicit-midnight-target",
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let midnight_task: TaskWithProjection = parse_json(&body);
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/rules",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "name": "Explicit midnight schedule rule",
+                "mode": RuleMode::Enabled,
+                "source": format!(
+                    "def on_complete(ctx, event):\n    if event.task.slug != \"explicit-midnight-trigger\":\n        return []\n    return [schedule_task(task=\"explicit-midnight-target\", due_at=\"{}\", reason=\"exact midnight\")]\n",
+                    local_midnight_utc.to_rfc3339()
+                )
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", midnight_trigger.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, body) = app
+        .json_request(
+            Method::GET,
+            &format!("/api/v1/tasks/{}", midnight_task.task.id),
+            Some(&admin_cookie),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let midnight_after: TaskWithProjection = parse_json(&body);
+    assert_eq!(midnight_after.projection.bucket, TaskStatusBucket::DueToday);
+    assert_eq!(
+        midnight_after.projection.next_due_at,
+        Some(local_midnight_utc)
+    );
+    assert_eq!(midnight_after.projection.reason, "Today at 12 AM");
+
+    // S22: Leftover HTTPS OIDC redirect URL does NOT force Secure cookies when OIDC is disabled
+    let cfg_oidc_disabled = horologiad::Config {
+        addr: "127.0.0.1:0".to_string(),
+        db: ":memory:".to_string(),
+        web_dir: None,
+        public_url: None,
+        oidc_issuer: None,
+        oidc_client_id: None,
+        oidc_client_secret: None,
+        oidc_redirect_url: Some("https://horologia.example.com/app/auth/oidc/callback".to_string()),
+        oidc_label: "SSO".to_string(),
+        oidc_auto_redirect: false,
+        oidc_auto_register: true,
+        password_auth_enabled: true,
+    };
+    assert!(!cfg_oidc_disabled.secure_cookies());
+
+    // S8 (interleaved undo repro): Alice completes, Bob completes, undo Bob, Bob completes again,
+    // undo Alice, undo Bob's latest -> all 3 undone, assignee must return to Alice.
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Water plants",
+                "ownership": {
+                    "kind": "rotating",
+                    "userIds": [admin.id, bob.id],
+                    "nextIndex": 0
+                },
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 1, "unit": "days" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let plants: TaskWithProjection = parse_json(&body);
+
+    let (_, _, b1) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", plants.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "actorUserId": admin.id })),
+        )
+        .await;
+    let p_e1: TaskActionResponse = parse_json(&b1);
+
+    let (_, _, b2) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", plants.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "actorUserId": bob.id })),
+        )
+        .await;
+    let p_e2: TaskActionResponse = parse_json(&b2);
+
+    // Undo Bob's first completion (E2)
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", plants.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": p_e2.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Complete as Bob again (E3)
+    let (_, _, b3) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", plants.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "actorUserId": bob.id })),
+        )
+        .await;
+    let p_e3: TaskActionResponse = parse_json(&b3);
+
+    // Undo Alice's completion (E1), then undo Bob's latest (E3)
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", plants.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": p_e1.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", plants.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": p_e3.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let plants_after_all_undone: TaskWithProjection = parse_json(&body);
+    assert_eq!(
+        plants_after_all_undone
+            .projection
+            .effective_assignee_id
+            .as_deref(),
+        Some(admin.id.as_str()),
+        "all three completions undone must restore Alice as assignee"
+    );
+
+    // S9 (cascade guard persistence): Interrupted self-completion rule replayed on startup
+    // must preserve original task slug ancestry so cycle detection prevents an extra completion.
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Self loop task",
+                "slug": "self-loop-task",
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 1, "unit": "days" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let self_loop_task: TaskWithProjection = parse_json(&body);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/rules",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "name": "Self complete rule",
+                "mode": RuleMode::Enabled,
+                "source": r#"
+def on_complete(ctx, event):
+    if event.task.slug != "self-loop-task":
+        return []
+    return [complete_task(task="self-loop-task", reason="self-cascade")]
+"#
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let self_rule: RuleScript = parse_json(&body);
+
+    // Seed initial completion event E0 and a persisted pending run capturing the original cascade guard
+    let (_, e0) = app
+        .state
+        .store
+        .complete_or_skip_task_atomic(
+            &self_loop_task.task.id,
+            horologia_core::TaskEventKind::Completed,
+            Some(admin.id.clone()),
+            Utc::now(),
+            None,
+            tz,
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let orig_guard = CascadeGuard::new()
+        .enter_child(&self_rule.id, "self-loop-task", RuleHook::OnComplete)
+        .unwrap();
+    app.state
+        .store
+        .upsert_pending_rule_run(&PendingRuleRun {
+            idempotency_key: format!("horo:{}:on_complete:{}", self_rule.id, e0.id),
+            rule_id: self_rule.id.clone(),
+            rule_name: self_rule.name.clone(),
+            hook: "on_complete".to_string(),
+            trigger_ref: e0.id.clone(),
+            actions_json: serde_json::to_string(&vec![RuleAction::CompleteTask {
+                task: "self-loop-task".to_string(),
+                reason: "self-cascade".to_string(),
+            }])
+            .unwrap(),
+            cascade_guard_json: serde_json::to_string(&orig_guard).unwrap(),
+            occurred_at: Utc::now(),
+        })
+        .await
+        .unwrap();
+
+    let _ = resume_pending_rule_runs(&app.state).await.unwrap();
+    let self_completions = app
+        .state
+        .store
+        .list_events_for_task(&self_loop_task.task.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == horologia_core::TaskEventKind::Completed)
+        .count();
+    assert_eq!(
+        self_completions, 2,
+        "startup replay must stop at 2 completions (initial + 1 cascaded) via persisted cascade guard"
+    );
+
+    // S8 (root fix): Manual reassignment boundary is never crossed by earlier undone completions.
+    // Reproduces Sol R5: Alice completes rotating, reassign to Fixed(Alice), Alice completes,
+    // undo both, restore rotation with Bob next, complete as Bob, undo Bob -> must stay Bob.
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "Boundary test",
+                "ownership": {
+                    "kind": "rotating",
+                    "userIds": [admin.id, bob.id],
+                    "nextIndex": 0
+                },
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 1, "unit": "days" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let boundary_task: TaskWithProjection = parse_json(&body);
+
+    let (_, _, b1) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", boundary_task.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "actorUserId": admin.id })),
+        )
+        .await;
+    let be1: TaskActionResponse = parse_json(&b1);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::PATCH,
+            &format!("/api/v1/tasks/{}", boundary_task.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "ownership": { "kind": "fixed", "userId": admin.id } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, _, b2) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", boundary_task.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "actorUserId": admin.id })),
+        )
+        .await;
+    let be2: TaskActionResponse = parse_json(&b2);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", boundary_task.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": be1.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", boundary_task.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": be2.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::PATCH,
+            &format!("/api/v1/tasks/{}", boundary_task.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "ownership": {
+                    "kind": "rotating",
+                    "userIds": [admin.id, bob.id],
+                    "nextIndex": 1
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, _, b3) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", boundary_task.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "actorUserId": bob.id })),
+        )
+        .await;
+    let be3: TaskActionResponse = parse_json(&b3);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", boundary_task.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "eventId": be3.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let boundary_after: TaskWithProjection = parse_json(&body);
+    assert_eq!(
+        boundary_after.projection.effective_assignee_id.as_deref(),
+        Some(bob.id.as_str()),
+        "manual reassignment boundary must remain Bob after undoing Bob's completion"
+    );
+
+    // S21 (root fix): Date-only override scheduled in Etc/GMT+12 remains a pure civil date
+    // (nextDueAt: None, no "Today at 12 PM") even after switching household timezone to UTC.
+    let (status, _, _) = app
+        .json_request(
+            Method::PATCH,
+            "/api/v1/household",
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "timezone": "Etc/GMT+12" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let tz_utc_today = Utc::now().date_naive();
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "TZ switch trigger",
+                "slug": "tz-switch-trigger",
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let tz_trigger: TaskWithProjection = parse_json(&body);
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "title": "TZ switch target",
+                "slug": "tz-switch-target",
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let tz_target: TaskWithProjection = parse_json(&body);
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/rules",
+            Some(&admin_cookie),
+            None,
+            Some(json!({
+                "name": "TZ switch date rule",
+                "mode": RuleMode::Enabled,
+                "source": format!(
+                    "def on_complete(ctx, event):\n    if event.task.slug != \"tz-switch-trigger\":\n        return []\n    return [schedule_task(task=\"tz-switch-target\", due_at=\"{}\", reason=\"tz-safe\")]\n",
+                    tz_utc_today.format("%Y-%m-%d")
+                )
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", tz_trigger.task.id),
+            Some(&admin_cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Switch household timezone from Etc/GMT+12 to UTC
+    let (status, _, _) = app
+        .json_request(
+            Method::PATCH,
+            "/api/v1/household",
+            Some(&admin_cookie),
+            None,
+            Some(json!({ "timezone": "UTC" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::GET,
+            &format!("/api/v1/tasks/{}", tz_target.task.id),
+            Some(&admin_cookie),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let tz_target_after: TaskWithProjection = parse_json(&body);
+    assert_eq!(
+        tz_target_after.projection.bucket,
+        TaskStatusBucket::DueToday
+    );
+    assert_eq!(tz_target_after.projection.next_due_at, None);
+    assert_eq!(tz_target_after.projection.reason, "Today");
 }

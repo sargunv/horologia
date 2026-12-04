@@ -21,8 +21,10 @@ import {
   addDaysPlainDate,
   formatMonthDay,
   formatPlainDate,
+  plainDateInTimeZone,
   todayPlainDate,
 } from "../lib/dates";
+import { useHousehold } from "../lib/queries";
 import { Button } from "../ui/Button";
 import { cn } from "../ui/cn";
 import { InlineNumber, Input } from "../ui/Input";
@@ -539,9 +541,10 @@ export function ScheduleEditor({
   );
   const [newYearly, setNewYearly] = useState<MonthDay>({ month: 6, day: 1 });
 
+  const householdTz = useHousehold().data?.timezone;
   const schedule = useMemo(() => buildSchedule(st), [st]);
   const modifiers = useMemo(() => buildModifiers(st), [st]);
-  const today = todayPlainDate();
+  const today = todayPlainDate(householdTz);
   const tomorrow = addDaysPlainDate(today, 1);
   const n = st.everyN;
   const calendarUnit = calendarUnitOf(st.patternKind);
@@ -1022,7 +1025,11 @@ export function ScheduleEditor({
       )}
 
       {st.kind !== "once" && (
-        <SchedulePreview schedule={schedule} modifiers={modifiers} />
+        <SchedulePreview
+          schedule={schedule}
+          modifiers={modifiers}
+          anchorFallbackDate={plainDateInTimeZone(task.createdAt, householdTz)}
+        />
       )}
 
       <div className="flex justify-end gap-2">

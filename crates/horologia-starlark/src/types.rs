@@ -385,6 +385,11 @@ impl EvalContext {
         now: DateTime<Utc>,
         tz: Tz,
     ) -> Self {
+        let mut tasks = tasks;
+        for task in &mut tasks {
+            task.ownership = horologia_core::effective_ownership(task, events);
+        }
+
         let id_to_slug: HashMap<&str, &str> = tasks
             .iter()
             .map(|t| (t.id.as_str(), t.slug.as_str()))

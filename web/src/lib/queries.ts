@@ -26,6 +26,7 @@ export function useTasks() {
           params: { query: { includePaused: true, includeArchived: false } },
         }),
       ),
+    refetchInterval: 60_000,
   });
 }
 

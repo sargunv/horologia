@@ -15,6 +15,7 @@ use thiserror::Error;
 use tokio::sync::{Mutex, OnceCell};
 use tracing::warn;
 
+use crate::auth::{generate_random_hex, sha256_hex};
 use crate::error::{AppError, AppResult};
 
 const OIDC_STATE_TTL_MINUTES: i64 = 10;
@@ -93,6 +94,7 @@ impl<'c> AsyncHttpClient<'c> for OidcHttpClient {
 struct PendingOidcState {
     pkce_verifier: PkceCodeVerifier,
     nonce: Nonce,
+    binding_hash: String,
     expires_at: DateTime<Utc>,
 }
 
@@ -132,6 +134,10 @@ impl OidcService {
         })
     }
 
+    pub fn redirect_url(&self) -> &str {
+        &self.config.redirect_url
+    }
+
     async fn provider_metadata(&self) -> AppResult<&CoreProviderMetadata> {
         self.metadata
             .get_or_try_init(|| async {
@@ -144,8 +150,8 @@ impl OidcService {
             .await
     }
 
-    /// Starts an Authorization Code + PKCE login flow and returns the IdP authorization URL.
-    pub async fn begin_login(&self) -> AppResult<String> {
+    /// Starts an Authorization Code + PKCE login flow and returns `(auth_url, browser_binding_token)`.
+    pub async fn begin_login(&self) -> AppResult<(String, String)> {
         let metadata = self.provider_metadata().await?.clone();
         let redirect_url = RedirectUrl::new(self.config.redirect_url.clone())
             .map_err(|e| AppError::internal(format!("Invalid OIDC redirect URL: {e}")))?;
@@ -169,6 +175,9 @@ impl OidcService {
             .set_pkce_challenge(pkce_challenge)
             .url();
 
+        let binding_token = generate_random_hex(32);
+        let binding_hash = sha256_hex(&binding_token);
+
         let now = Utc::now();
         let mut pending = self.pending.lock().await;
         pending.retain(|_, v| v.expires_at > now);
@@ -177,21 +186,31 @@ impl OidcService {
             PendingOidcState {
                 pkce_verifier,
                 nonce,
+                binding_hash,
                 expires_at: now + Duration::minutes(OIDC_STATE_TTL_MINUTES),
             },
         );
 
-        Ok(auth_url.to_string())
+        Ok((auth_url.to_string(), binding_token))
     }
 
-    /// Completes the OIDC callback by validating CSRF state, exchanging the code with PKCE,
-    /// and verifying the returned ID token.
-    pub async fn finish_callback(&self, code: &str, state: &str) -> AppResult<OidcIdentity> {
+    /// Completes the OIDC callback by validating browser-bound CSRF state, exchanging the code
+    /// with PKCE, and verifying the returned ID token.
+    pub async fn finish_callback(
+        &self,
+        code: &str,
+        state: &str,
+        binding_token: &str,
+    ) -> AppResult<OidcIdentity> {
+        let provided_hash = sha256_hex(binding_token);
         let pending_entry = {
             let now = Utc::now();
             let mut pending = self.pending.lock().await;
             pending.retain(|_, v| v.expires_at > now);
-            pending.remove(state)
+            let matches = pending
+                .get(state)
+                .is_some_and(|e| e.binding_hash == provided_hash);
+            if matches { pending.remove(state) } else { None }
         };
 
         let Some(entry) = pending_entry else {
@@ -329,10 +348,21 @@ fn merge_oidc_identity(
 ) -> OidcIdentity {
     let raw_preferred_username = id_token_claims.0.or(user_info_claims.0);
     let raw_name = id_token_claims.1.or(user_info_claims.1);
-    let raw_email = id_token_claims.2.or(user_info_claims.2);
-    let email_verified = id_token_claims.3.or(user_info_claims.3).unwrap_or(false);
+    // Pair email and email_verified strictly from the same claim source (or when both sources
+    // agree on the exact same normalized address), never trusting a verification flag for a
+    // different address.
+    let id_email = id_token_claims.2.map(|e| e.to_ascii_lowercase());
+    let ui_email = user_info_claims.2.map(|e| e.to_ascii_lowercase());
+    let (email, email_verified) = match (&id_email, &ui_email) {
+        (Some(ie), Some(ue)) if ie == ue => (
+            Some(ie.clone()),
+            id_token_claims.3.or(user_info_claims.3).unwrap_or(false),
+        ),
+        (Some(ie), _) => (Some(ie.clone()), id_token_claims.3.unwrap_or(false)),
+        (None, Some(ue)) => (Some(ue.clone()), user_info_claims.3.unwrap_or(false)),
+        (None, None) => (None, false),
+    };
 
-    let email = raw_email.map(|e| e.to_ascii_lowercase());
     let preferred_username = raw_preferred_username.or_else(|| {
         email
             .as_deref()
@@ -398,5 +428,14 @@ mod tests {
         assert_eq!(fallback.display_name.as_deref(), Some("Pat"));
         assert_eq!(fallback.email.as_deref(), Some("pat.smith@home.local"));
         assert!(!fallback.email_verified);
+
+        // Never borrow UserInfo email_verified=true for a different ID token email
+        let mismatch = merge_oidc_identity(
+            "sub-3".into(),
+            (None, None, Some("unverified@example.com".into()), None),
+            (None, None, Some("other@example.com".into()), Some(true)),
+        );
+        assert_eq!(mismatch.email.as_deref(), Some("unverified@example.com"));
+        assert!(!mismatch.email_verified);
     }
 }

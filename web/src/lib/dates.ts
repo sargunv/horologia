@@ -69,12 +69,55 @@ export function detectBrowserTimezone(): string {
   return "UTC";
 }
 
-export function todayPlainDate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
+export function todayPlainDate(timeZone?: string): string {
+  return plainDateInTimeZone(new Date(), timeZone);
+}
+
+/** Formats an instant as `YYYY-MM-DD` in the given IANA timezone (falling back to browser local). */
+export function plainDateInTimeZone(
+  value: Date | string,
+  timeZone?: string,
+): string {
+  const date = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) {
+    return typeof value === "string" ? value.slice(0, 10) : "";
+  }
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === "year")?.value;
+    const m = parts.find((p) => p.type === "month")?.value;
+    const d = parts.find((p) => p.type === "day")?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Invalid timezone name: fall back to browser local date.
+  }
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+/** Formats a clock time (e.g. "2:30 PM") in the given IANA timezone. */
+export function formatTimeInTimeZone(iso: string, timeZone?: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone,
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(dt);
+  } catch {
+    return new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(dt);
+  }
 }
 
 export function addDaysPlainDate(plainDate: string, days: number): string {

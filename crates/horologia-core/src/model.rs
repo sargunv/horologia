@@ -287,6 +287,15 @@ pub struct TaskProjection {
     pub reason: String,
 }
 
+/// Typed due override distinguishing a timezone-independent civil date (`YYYY-MM-DD`)
+/// from an exact timestamp (`RFC3339`, including explicit midnight).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DueOverride {
+    Date { date: NaiveDate },
+    At { at: DateTime<Utc> },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
@@ -301,6 +310,13 @@ pub struct Task {
     pub paused: bool,
     pub snoozed_until: Option<DateTime<Utc>>,
     pub due_override_at: Option<DateTime<Utc>>,
+    /// Typed due override (takes precedence over legacy `due_override_at`).
+    #[serde(default, skip_serializing)]
+    pub due_override: Option<DueOverride>,
+    /// Monotonic event ID boundary at which `ownership` was explicitly configured.
+    /// Active `Completed` events with `id > ownership_anchor_event_id` fold forward onto `ownership`.
+    #[serde(default, skip_serializing)]
+    pub ownership_anchor_event_id: Option<String>,
     pub archived_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -404,6 +420,8 @@ pub struct SchedulePreviewRequest {
     pub modifiers: TaskModifiers,
     #[serde(default)]
     pub start_date: Option<NaiveDate>,
+    #[serde(default)]
+    pub anchor_fallback_date: Option<NaiveDate>,
     #[serde(default)]
     pub count: Option<i32>,
     #[serde(default)]

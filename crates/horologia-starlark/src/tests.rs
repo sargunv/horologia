@@ -64,6 +64,8 @@ fn make_task(id: &str, slug: &str, title: &str, area_id: Option<&str>) -> Task {
         paused: false,
         snoozed_until: None,
         due_override_at: None,
+        due_override: None,
+        ownership_anchor_event_id: None,
         archived_at: None,
         created_at: ts,
         updated_at: ts,
@@ -638,4 +640,39 @@ fn rule_action_serde_tag_format() {
     assert_eq!(json["task"], "descale-espresso-machine");
     let roundtrip: RuleAction = serde_json::from_value(json).unwrap();
     assert_eq!(roundtrip, action);
+}
+
+#[test]
+fn simulate_initial_completion_increments_completion_count_before_hook() {
+    let script = r#"
+def on_complete(ctx, event):
+    if event.task.slug != "clean-espresso-grouphead":
+        return []
+    count = ctx.completion_count("clean-espresso-grouphead")
+    if count > 0 and count % 4 == 0:
+        return [schedule_task(task="descale-espresso-machine", due_at=ctx.today(), reason="every 4th")]
+    return []
+"#;
+    let now = Utc.with_ymd_and_hms(2026, 6, 1, 10, 0, 0).unwrap();
+    let snapshot = EvalContext::new(now, UTC)
+        .with_tasks(vec![make_task(
+            "1",
+            "clean-espresso-grouphead",
+            "Clean espresso grouphead",
+            None,
+        )])
+        .with_completion_count("clean-espresso-grouphead", 3);
+
+    let res = simulate_script(
+        script,
+        &snapshot,
+        1,
+        Some("clean-espresso-grouphead"),
+        Some(SimulateTriggerKind::Completed),
+        UTC,
+    );
+    assert!(res.valid);
+    assert_eq!(res.timeline.len(), 1);
+    assert_eq!(res.timeline[0].action_kind, "schedule_task");
+    assert_eq!(res.timeline[0].target_task, "descale-espresso-machine");
 }

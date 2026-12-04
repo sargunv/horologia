@@ -74,7 +74,14 @@ pub fn simulate_script(
             && let Some((hook, event)) =
                 build_initial_trigger(&working_ctx, trigger_task_slug, trigger_kind, tick_now)
             && hooks.contains(&hook)
-            && let Err(err) = run_cascading_hook(
+        {
+            if hook == RuleHook::OnComplete {
+                *working_ctx
+                    .completion_counts
+                    .entry(event.task_slug.clone())
+                    .or_insert(0) += 1;
+            }
+            if let Err(err) = run_cascading_hook(
                 source,
                 &hooks,
                 &mut working_ctx,
@@ -84,13 +91,13 @@ pub fn simulate_script(
                 date,
                 &mut seen_idem_keys,
                 &mut timeline,
-            )
-        {
-            return RuleSimulateResponse {
-                valid: false,
-                error: Some(err.to_string()),
-                timeline,
-            };
+            ) {
+                return RuleSimulateResponse {
+                    valid: false,
+                    error: Some(err.to_string()),
+                    timeline,
+                };
+            }
         }
 
         if has_day_tick
@@ -243,6 +250,8 @@ fn run_cascading_hook(
                             paused: false,
                             snoozed_until: None,
                             due_override_at: None,
+                            due_override: None,
+                            ownership_anchor_event_id: None,
                             archived_at: None,
                             created_at: ctx.now,
                             updated_at: ctx.now,

@@ -6,12 +6,14 @@ use std::collections::HashMap;
 
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tracing::{debug, warn};
 
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, verify_trusted_origin};
+use crate::error::AppResult;
 use crate::lsp::analysis::{
     WorkspaceSnapshot, compute_completions, compute_diagnostics, compute_hover,
 };
@@ -27,9 +29,11 @@ use crate::state::AppState;
 pub async fn ws_handler(
     _auth: AuthUser,
     State(state): State<AppState>,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state))
+) -> AppResult<impl IntoResponse> {
+    verify_trusted_origin(&state, &headers, true)?;
+    Ok(ws.on_upgrade(move |socket| handle_socket(socket, state)))
 }
 
 async fn handle_socket(socket: WebSocket, state: AppState) {
@@ -298,6 +302,8 @@ mod tests {
             paused: false,
             snoozed_until: None,
             due_override_at: None,
+            due_override: None,
+            ownership_anchor_event_id: None,
             archived_at: None,
             created_at: now,
             updated_at: now,
@@ -314,6 +320,8 @@ mod tests {
             paused: false,
             snoozed_until: None,
             due_override_at: None,
+            due_override: None,
+            ownership_anchor_event_id: None,
             archived_at: None,
             created_at: now,
             updated_at: now,

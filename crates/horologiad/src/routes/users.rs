@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use horologia_core::User;
-use horologia_store::{NewUser, UpdateUser};
+use horologia_store::{NewUser, StoreError, UpdateUser};
 use serde::Deserialize;
 
 use crate::auth::{AuthUser, hash_password, pick_accent_color};
@@ -49,10 +49,16 @@ pub async fn list(_auth: AuthUser, State(state): State<AppState>) -> AppResult<J
 }
 
 pub async fn create(
-    _auth: AuthUser,
+    AuthUser(actor): AuthUser,
     State(state): State<AppState>,
     AppJson(req): AppJson<UserCreateRequest>,
 ) -> AppResult<(StatusCode, Json<User>)> {
+    if !actor.is_admin {
+        return Err(AppError::forbidden(
+            "admin_required",
+            "Only household admins can add members",
+        ));
+    }
     let username = req.username.trim().to_string();
     let display_name = req.display_name.trim().to_string();
     validate_non_empty("username", &username)?;
@@ -107,6 +113,16 @@ pub async fn update(
     Path(id): Path<String>,
     AppJson(req): AppJson<UserUpdateRequest>,
 ) -> AppResult<Json<User>> {
+    let is_self = id == actor.id;
+    let wants_disabled_change = req
+        .disabled
+        .is_some_and(|flag| !is_self || flag != actor.disabled);
+    if (!is_self || wants_disabled_change) && !actor.is_admin {
+        return Err(AppError::forbidden(
+            "admin_required",
+            "Only household admins can manage other members",
+        ));
+    }
     if let Some(ref username) = req.username {
         validate_non_empty("username", username)?;
     }
@@ -116,28 +132,13 @@ pub async fn update(
     if let Some(ref color) = req.accent_color {
         validate_non_empty("accentColor", color)?;
     }
-    if req.disabled == Some(true) {
-        if id == actor.id {
-            return Err(AppError::bad_request(
-                "cannot_disable_self",
-                "You cannot disable your own account",
-            ));
-        }
-        let users = state.store.list_users().await?;
-        let target_is_admin = users.iter().any(|u| u.id == id && u.is_admin);
-        if target_is_admin {
-            let other_enabled_admins = users
-                .iter()
-                .filter(|u| u.id != id && u.is_admin && !u.disabled)
-                .count();
-            if other_enabled_admins == 0 {
-                return Err(AppError::bad_request(
-                    "cannot_disable_last_admin",
-                    "Cannot disable the last active household admin",
-                ));
-            }
-        }
+    if req.disabled == Some(true) && is_self {
+        return Err(AppError::bad_request(
+            "cannot_disable_self",
+            "You cannot disable your own account",
+        ));
     }
+    let disabled_update = if actor.is_admin { req.disabled } else { None };
 
     let password_hash = match req.password {
         Some(pw) => {
@@ -157,7 +158,7 @@ pub async fn update(
 
     let updated = state
         .store
-        .update_user(
+        .update_user_guarded(
             &id,
             UpdateUser {
                 username: req.username.map(|s| s.trim().to_string()),
@@ -167,31 +168,59 @@ pub async fn update(
                 password_hash,
                 oidc_sub: None,
                 is_admin: None,
-                disabled: req.disabled,
+                disabled: disabled_update,
             },
         )
-        .await?;
+        .await
+        .map_err(|err| match err {
+            StoreError::InvalidInput(ref msg) if msg == "cannot_disable_last_admin" => {
+                AppError::bad_request(
+                    "cannot_disable_last_admin",
+                    "Cannot disable the last active household admin",
+                )
+            }
+            other => AppError::from(other),
+        })?;
 
     Ok(Json(updated))
 }
 
 pub async fn delete(
-    _auth: AuthUser,
+    AuthUser(actor): AuthUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
-    if state.store.get_user(&id).await?.is_none() {
-        return Err(AppError::not_found(format!("user {id}")));
+    if !actor.is_admin {
+        return Err(AppError::forbidden(
+            "admin_required",
+            "Only household admins can remove members",
+        ));
     }
-
-    let count = state.store.count_users().await?;
-    if count <= 1 {
+    if id == actor.id {
         return Err(AppError::bad_request(
-            "cannot_delete_last_user",
-            "Cannot delete the last remaining household user",
+            "cannot_delete_self",
+            "You cannot delete your own account",
         ));
     }
 
-    state.store.delete_user(&id).await?;
+    state
+        .store
+        .delete_user_guarded(&id)
+        .await
+        .map_err(|err| match err {
+            StoreError::InvalidInput(ref msg) if msg == "cannot_delete_last_user" => {
+                AppError::bad_request(
+                    "cannot_delete_last_user",
+                    "Cannot delete the last remaining household user",
+                )
+            }
+            StoreError::InvalidInput(ref msg) if msg == "cannot_delete_last_admin" => {
+                AppError::bad_request(
+                    "cannot_delete_last_admin",
+                    "Cannot delete the last active household admin",
+                )
+            }
+            other => AppError::from(other),
+        })?;
     Ok(StatusCode::NO_CONTENT)
 }

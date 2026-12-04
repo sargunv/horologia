@@ -625,7 +625,8 @@ function MemberDialog({
               displayName: displayName.trim(),
               email: emailValue,
               accentColor: color,
-              disabled,
+              disabled:
+                !isMe && disabled !== user.disabled ? disabled : undefined,
               password: password ? password : undefined,
             },
           }),

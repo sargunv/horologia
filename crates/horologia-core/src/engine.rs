@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 
 use crate::model::{
-    AwayBehavior, AwayPeriod, CalendarDuration, CalendarPattern, DayOfMonth, DurationUnit,
-    MissPolicy, MonthDay, NthWeekday, Ownership, PreferredDays, PreviewMissOutcome,
+    AwayBehavior, AwayPeriod, CalendarDuration, CalendarPattern, DayOfMonth, DueOverride,
+    DurationUnit, MissPolicy, MonthDay, NthWeekday, Ownership, PreferredDays, PreviewMissOutcome,
     PreviewOccurrence, Schedule, SchedulePreviewRequest, SchedulePreviewResponse, SeasonWindow,
     SnapMode, Task, TaskEvent, TaskEventKind, TaskModifiers, TaskProjection, TaskStatusBucket,
     TaskWithProjection, Weekday,
@@ -45,17 +45,28 @@ pub fn start_of_local_day_utc(date: NaiveDate, tz: Tz) -> DateTime<Utc> {
     }
 }
 
+/// Adds `days` to `date`, clamping to `NaiveDate::MIN..=NaiveDate::MAX` on overflow.
+fn add_days_clamped(date: NaiveDate, days: i64) -> NaiveDate {
+    Duration::try_days(days)
+        .and_then(|d| date.checked_add_signed(d))
+        .unwrap_or(if days >= 0 {
+            NaiveDate::MAX
+        } else {
+            NaiveDate::MIN
+        })
+}
+
 /// Returns the UTC timestamp representing the end of civil day `date` in `tz`
 /// (i.e. the start of civil day `date + 1`).
 pub fn end_of_local_day_utc(date: NaiveDate, tz: Tz) -> DateTime<Utc> {
-    let next_day = date + Duration::days(1);
+    let next_day = add_days_clamped(date, 1);
     start_of_local_day_utc(next_day, tz)
 }
 
 /// Number of days in the given Gregorian `(year, month)`.
 pub fn days_in_month(year: i32, month: u32) -> u32 {
     let (next_year, next_month) = if month == 12 {
-        (year + 1, 1)
+        (year.saturating_add(1), 1)
     } else {
         (year, month + 1)
     };
@@ -65,23 +76,35 @@ pub fn days_in_month(year: i32, month: u32) -> u32 {
         .unwrap_or(28)
 }
 
-/// Adds `months` (positive or negative) to `date`, clamping day-of-month to the target month's length.
+/// Adds `months` (positive or negative) to `date`, clamping day-of-month to the target month's length
+/// and clamping extreme year overflows to `NaiveDate::MIN..=NaiveDate::MAX`.
 pub fn add_months_clamped(date: NaiveDate, months: i32) -> NaiveDate {
-    let total_months = date.year() * 12 + (date.month0() as i32) + months;
+    let total_months = (date.year() as i64) * 12 + (date.month0() as i64) + (months as i64);
     let new_year = total_months.div_euclid(12);
     let new_month = (total_months.rem_euclid(12) as u32) + 1;
-    let clamped_day = date.day().min(days_in_month(new_year, new_month));
-    NaiveDate::from_ymd_opt(new_year, new_month, clamped_day).expect("clamped date is valid")
+    let Ok(year_i32) = i32::try_from(new_year) else {
+        return if new_year >= 0 {
+            NaiveDate::MAX
+        } else {
+            NaiveDate::MIN
+        };
+    };
+    let clamped_day = date.day().min(days_in_month(year_i32, new_month));
+    NaiveDate::from_ymd_opt(year_i32, new_month, clamped_day).unwrap_or(if months >= 0 {
+        NaiveDate::MAX
+    } else {
+        NaiveDate::MIN
+    })
 }
 
-/// Adds a `CalendarDuration` to `date`, clamping month-end / leap-day overflows.
+/// Adds a `CalendarDuration` to `date`, clamping month-end / leap-day overflows without panicking.
 pub fn add_calendar_duration(date: NaiveDate, duration: CalendarDuration) -> NaiveDate {
     let count = duration.count.max(1);
     match duration.unit {
-        DurationUnit::Days => date + Duration::days(count as i64),
-        DurationUnit::Weeks => date + Duration::days((count as i64) * 7),
+        DurationUnit::Days => add_days_clamped(date, count as i64),
+        DurationUnit::Weeks => add_days_clamped(date, (count as i64).saturating_mul(7)),
         DurationUnit::Months => add_months_clamped(date, count),
-        DurationUnit::Years => add_months_clamped(date, count * 12),
+        DurationUnit::Years => add_months_clamped(date, count.saturating_mul(12)),
     }
 }
 
@@ -89,7 +112,11 @@ pub fn add_calendar_duration(date: NaiveDate, duration: CalendarDuration) -> Nai
 fn make_clamped_month_day(year: i32, md: MonthDay) -> NaiveDate {
     let month = md.month.clamp(1, 12);
     let day = md.day.clamp(1, days_in_month(year, month));
-    NaiveDate::from_ymd_opt(year, month, day).expect("clamped month-day is valid")
+    NaiveDate::from_ymd_opt(year, month, day).unwrap_or(if year >= 0 {
+        NaiveDate::MAX
+    } else {
+        NaiveDate::MIN
+    })
 }
 
 /// Returns true if `date` falls within `season` (supports normal and wrap-around windows like Nov 1..Mar 31).
@@ -160,6 +187,28 @@ fn format_days_until(days_until: i64) -> String {
     }
 }
 
+fn format_local_time(dt: DateTime<Tz>) -> String {
+    let hour24 = dt.hour();
+    let (hour12, suffix) = match hour24 {
+        0 => (12, "AM"),
+        1..=11 => (hour24, "AM"),
+        12 => (12, "PM"),
+        _ => (hour24 - 12, "PM"),
+    };
+    let min = dt.minute();
+    if min == 0 {
+        format!("{hour12} {suffix}")
+    } else {
+        format!("{hour12}:{min:02} {suffix}")
+    }
+}
+
+fn is_date_away(date: NaiveDate, merged_away: &[(NaiveDate, NaiveDate)]) -> bool {
+    merged_away
+        .iter()
+        .any(|&(start, end)| start <= date && date <= end)
+}
+
 /// Merges overlapping or adjacent `AwayPeriod`s into sorted disjoint `(start, end)` inclusive ranges.
 fn merge_away_periods(periods: &[AwayPeriod]) -> Vec<(NaiveDate, NaiveDate)> {
     let mut ranges: Vec<(NaiveDate, NaiveDate)> = periods
@@ -217,7 +266,7 @@ fn shift_due_for_away(
     merged_away: &[(NaiveDate, NaiveDate)],
 ) -> NaiveDate {
     let mut due = base_due;
-    let first_countable = anchor + Duration::days(1);
+    let first_countable = add_days_clamped(anchor, 1);
     for &(start, end) in merged_away {
         if end < first_countable {
             continue;
@@ -226,8 +275,8 @@ fn shift_due_for_away(
             break;
         }
         let eff_start = start.max(first_countable);
-        let away_len = (end - eff_start).num_days() + 1;
-        due += Duration::days(away_len);
+        let away_len = (end - eff_start).num_days().saturating_add(1);
+        due = add_days_clamped(due, away_len);
     }
     due
 }
@@ -249,7 +298,9 @@ pub fn snap_to_preferred_days(
 
     let mut forward_days: Option<i64> = None;
     for offset in 1..=7 {
-        let candidate = target + Duration::days(offset);
+        let Some(candidate) = target.checked_add_signed(Duration::days(offset)) else {
+            break;
+        };
         if preferred
             .weekdays
             .contains(&Weekday::from_chrono(candidate.weekday()))
@@ -260,7 +311,7 @@ pub fn snap_to_preferred_days(
     }
 
     let forward_date = forward_days
-        .map(|d| target + Duration::days(d))
+        .and_then(|d| target.checked_add_signed(Duration::days(d)))
         .unwrap_or(target);
 
     match preferred.mode {
@@ -268,7 +319,9 @@ pub fn snap_to_preferred_days(
         SnapMode::Nearest => {
             let mut backward_days: Option<i64> = None;
             for offset in 1..=6 {
-                let candidate = target - Duration::days(offset);
+                let Some(candidate) = target.checked_sub_signed(Duration::days(offset)) else {
+                    break;
+                };
                 if candidate <= anchor {
                     break;
                 }
@@ -281,8 +334,8 @@ pub fn snap_to_preferred_days(
                 }
             }
             match (backward_days, forward_days) {
-                (Some(b), Some(f)) if b < f => target - Duration::days(b),
-                (Some(b), None) => target - Duration::days(b),
+                (Some(b), Some(f)) if b < f => add_days_clamped(target, -b),
+                (Some(b), None) => add_days_clamped(target, -b),
                 _ => forward_date,
             }
         }
@@ -332,11 +385,16 @@ pub fn advance_ownership(ownership: &Ownership, actor_user_id: Option<&str>) -> 
     }
 }
 
-fn nth_weekday_of_month(year: i32, month: u32, nth: NthWeekday, weekday: Weekday) -> NaiveDate {
+fn nth_weekday_of_month(
+    year: i32,
+    month: u32,
+    nth: NthWeekday,
+    weekday: Weekday,
+) -> Option<NaiveDate> {
     let target_wd = weekday.to_chrono().num_days_from_monday() as i64;
     match nth {
         NthWeekday::First | NthWeekday::Second | NthWeekday::Third | NthWeekday::Fourth => {
-            let first = NaiveDate::from_ymd_opt(year, month, 1).expect("valid 1st of month");
+            let first = NaiveDate::from_ymd_opt(year, month, 1)?;
             let first_wd = first.weekday().num_days_from_monday() as i64;
             let offset = (target_wd - first_wd).rem_euclid(7);
             let weeks = match nth {
@@ -346,14 +404,13 @@ fn nth_weekday_of_month(year: i32, month: u32, nth: NthWeekday, weekday: Weekday
                 NthWeekday::Fourth => 3,
                 NthWeekday::Last => unreachable!(),
             };
-            first + Duration::days(offset + weeks * 7)
+            first.checked_add_signed(Duration::days(offset + weeks * 7))
         }
         NthWeekday::Last => {
-            let last = NaiveDate::from_ymd_opt(year, month, days_in_month(year, month))
-                .expect("valid last of month");
+            let last = NaiveDate::from_ymd_opt(year, month, days_in_month(year, month))?;
             let last_wd = last.weekday().num_days_from_monday() as i64;
             let back = (last_wd - target_wd).rem_euclid(7);
-            last - Duration::days(back)
+            last.checked_sub_signed(Duration::days(back))
         }
     }
 }
@@ -401,11 +458,10 @@ impl CalendarSlotIter {
             }
             CalendarPattern::Weekly { every_n_weeks, .. } => {
                 let n = (*every_n_weeks).max(1) as i64;
-                let anchor_mon =
-                    anchor - Duration::days(anchor.weekday().num_days_from_monday() as i64);
-                let min_mon = effective_min
-                    - Duration::days(effective_min.weekday().num_days_from_monday() as i64);
-                let weeks_diff = (min_mon - anchor_mon).num_days() / 7;
+                let anchor_dow = anchor.weekday().num_days_from_monday() as i64;
+                let min_dow = effective_min.weekday().num_days_from_monday() as i64;
+                let days_between = (effective_min - anchor).num_days();
+                let weeks_diff = (days_between + anchor_dow - min_dow).div_euclid(7);
                 if weeks_diff > 0 { weeks_diff / n } else { 0 }
             }
             CalendarPattern::MonthlyDay { every_n_months, .. }
@@ -448,8 +504,17 @@ impl CalendarSlotIter {
             let candidates: Vec<NaiveDate> = match &self.pattern {
                 CalendarPattern::Daily { every_n_days, .. } => {
                     let n = (*every_n_days).max(1) as i64;
-                    let d = self.anchor + Duration::days(self.step * n);
-                    self.step += 1;
+                    let Some(offset) = self.step.checked_mul(n) else {
+                        self.exhausted = true;
+                        return;
+                    };
+                    let Some(d) = Duration::try_days(offset)
+                        .and_then(|dur| self.anchor.checked_add_signed(dur))
+                    else {
+                        self.exhausted = true;
+                        return;
+                    };
+                    self.step = self.step.saturating_add(1);
                     vec![d]
                 }
                 CalendarPattern::Weekly {
@@ -458,10 +523,13 @@ impl CalendarSlotIter {
                     ..
                 } => {
                     let n = (*every_n_weeks).max(1) as i64;
-                    let anchor_mon = self.anchor
-                        - Duration::days(self.anchor.weekday().num_days_from_monday() as i64);
-                    let week_mon = anchor_mon + Duration::days(self.step * n * 7);
-                    self.step += 1;
+                    let anchor_dow = self.anchor.weekday().num_days_from_monday() as i64;
+                    let Some(days_offset) = self.step.checked_mul(n).and_then(|w| w.checked_mul(7))
+                    else {
+                        self.exhausted = true;
+                        return;
+                    };
+                    self.step = self.step.saturating_add(1);
 
                     let mut wds: Vec<u32> = if weekdays.is_empty() {
                         vec![self.anchor.weekday().num_days_from_monday()]
@@ -473,28 +541,55 @@ impl CalendarSlotIter {
                     };
                     wds.sort_unstable();
                     wds.dedup();
-                    wds.into_iter()
-                        .map(|offset| week_mon + Duration::days(offset as i64))
-                        .collect()
+                    let dates: Vec<NaiveDate> = wds
+                        .into_iter()
+                        .filter_map(|offset| {
+                            let delta = days_offset
+                                .checked_add(offset as i64)?
+                                .checked_sub(anchor_dow)?;
+                            Duration::try_days(delta)
+                                .and_then(|dur| self.anchor.checked_add_signed(dur))
+                        })
+                        .collect();
+                    if dates.is_empty() {
+                        if days_offset > 0 {
+                            self.exhausted = true;
+                            return;
+                        }
+                        continue;
+                    }
+                    dates
                 }
                 CalendarPattern::MonthlyDay {
                     every_n_months,
                     day,
                     ..
                 } => {
-                    let n = (*every_n_months).max(1);
-                    let total_months = self.anchor.year() * 12
-                        + (self.anchor.month0() as i32)
-                        + (self.step as i32) * n;
-                    self.step += 1;
-                    let y = total_months.div_euclid(12);
+                    let n = (*every_n_months).max(1) as i64;
+                    let Some(delta) = self.step.checked_mul(n) else {
+                        self.exhausted = true;
+                        return;
+                    };
+                    let total_months =
+                        (self.anchor.year() as i64) * 12 + (self.anchor.month0() as i64) + delta;
+                    self.step = self.step.saturating_add(1);
+                    let Ok(y) = i32::try_from(total_months.div_euclid(12)) else {
+                        self.exhausted = true;
+                        return;
+                    };
                     let m = (total_months.rem_euclid(12) as u32) + 1;
                     let dim = days_in_month(y, m);
                     let d = match day {
                         DayOfMonth::Day { day } => (*day).clamp(1, dim),
                         DayOfMonth::Last => dim,
                     };
-                    vec![NaiveDate::from_ymd_opt(y, m, d).expect("valid monthly day")]
+                    match NaiveDate::from_ymd_opt(y, m, d) {
+                        Some(date) => vec![date],
+                        None => {
+                            self.exhausted = true;
+                            return;
+                        }
+                    }
                 }
                 CalendarPattern::MonthlyWeekday {
                     every_n_months,
@@ -502,22 +597,42 @@ impl CalendarSlotIter {
                     weekday,
                     ..
                 } => {
-                    let n = (*every_n_months).max(1);
-                    let total_months = self.anchor.year() * 12
-                        + (self.anchor.month0() as i32)
-                        + (self.step as i32) * n;
-                    self.step += 1;
-                    let y = total_months.div_euclid(12);
+                    let n = (*every_n_months).max(1) as i64;
+                    let Some(delta) = self.step.checked_mul(n) else {
+                        self.exhausted = true;
+                        return;
+                    };
+                    let total_months =
+                        (self.anchor.year() as i64) * 12 + (self.anchor.month0() as i64) + delta;
+                    self.step = self.step.saturating_add(1);
+                    let Ok(y) = i32::try_from(total_months.div_euclid(12)) else {
+                        self.exhausted = true;
+                        return;
+                    };
                     let m = (total_months.rem_euclid(12) as u32) + 1;
-                    vec![nth_weekday_of_month(y, m, *nth, *weekday)]
+                    match nth_weekday_of_month(y, m, *nth, *weekday) {
+                        Some(date) => vec![date],
+                        None => {
+                            self.exhausted = true;
+                            return;
+                        }
+                    }
                 }
                 CalendarPattern::Yearly { dates } => {
                     if dates.is_empty() {
                         self.exhausted = true;
                         return;
                     }
-                    let y = self.anchor.year() + (self.step as i32);
-                    self.step += 1;
+                    let Some(y) = self
+                        .step
+                        .try_into()
+                        .ok()
+                        .and_then(|s: i32| self.anchor.year().checked_add(s))
+                    else {
+                        self.exhausted = true;
+                        return;
+                    };
+                    self.step = self.step.saturating_add(1);
                     let mut list: Vec<NaiveDate> = dates
                         .iter()
                         .map(|md| make_clamped_month_day(y, *md))
@@ -528,7 +643,7 @@ impl CalendarSlotIter {
                 }
             };
 
-            if candidates.first().is_some_and(|&d| d > self.max_date) {
+            if candidates.is_empty() || candidates.first().is_some_and(|&d| d > self.max_date) {
                 self.exhausted = true;
                 return;
             }
@@ -578,7 +693,18 @@ pub fn next_calendar_slot_on_or_after(
     season: Option<SeasonWindow>,
     min_date: NaiveDate,
 ) -> Option<NaiveDate> {
-    CalendarSlotIter::new(pattern, fallback_start, season, min_date).find(|&d| d >= min_date)
+    next_calendar_slot_on_or_after_filtered(pattern, fallback_start, season, min_date, &[])
+}
+
+fn next_calendar_slot_on_or_after_filtered(
+    pattern: &CalendarPattern,
+    fallback_start: NaiveDate,
+    season: Option<SeasonWindow>,
+    min_date: NaiveDate,
+    skip_away: &[(NaiveDate, NaiveDate)],
+) -> Option<NaiveDate> {
+    CalendarSlotIter::new(pattern, fallback_start, season, min_date)
+        .find(|&d| d >= min_date && !is_date_away(d, skip_away))
 }
 
 /// Computes smooth normalized dueness for `Calendar` and `Once` schedules.
@@ -602,6 +728,34 @@ fn calendar_or_once_dueness(
     }
 }
 
+/// Computes the effective ownership for `task` by folding active `Completed` events written
+/// after `task.ownership_anchor_event_id` forward onto the configured baseline `task.ownership`.
+///
+/// Because rotation turns are derived purely from the append-only event log, completing and
+/// undoing events in any order (including interleaved with manual reassignments) always yields
+/// the exact turn without mutating or reverse-patching stored ownership snapshots.
+pub fn effective_ownership(task: &Task, events: &[TaskEvent]) -> Ownership {
+    if !matches!(task.ownership, Ownership::Rotating { .. }) {
+        return task.ownership.clone();
+    }
+    let anchor = task.ownership_anchor_event_id.as_deref();
+    let mut completions: Vec<&TaskEvent> = events
+        .iter()
+        .filter(|e| {
+            e.task_id == task.id
+                && e.undone_at.is_none()
+                && e.kind == TaskEventKind::Completed
+                && anchor.is_none_or(|a| e.id.as_str() > a)
+        })
+        .collect();
+    completions.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut ownership = task.ownership.clone();
+    for ev in completions {
+        ownership = advance_ownership(&ownership, ev.actor_user_id.as_deref());
+    }
+    ownership
+}
+
 /// Projects a task's current status, dueness, open occurrences, and next due date/time
 /// purely from the task definition, event log, away periods, current timestamp, and household timezone.
 pub fn project_task(
@@ -613,7 +767,8 @@ pub fn project_task(
 ) -> TaskProjection {
     let today = local_date_in_tz(now, tz);
     let created_date = local_date_in_tz(task.created_at, tz);
-    let effective_assignee = effective_assignee_id(&task.ownership);
+    let resolved_ownership = effective_ownership(task, events);
+    let effective_assignee = effective_assignee_id(&resolved_ownership);
 
     // Filter to non-undone events for this task, preserving chronological order.
     let mut active_events: Vec<&TaskEvent> = events
@@ -695,11 +850,29 @@ pub fn project_task(
         );
     }
 
-    // 4. Starlark `schedule_task` due override (active until completed/skipped at or after override timestamp).
-    if let Some(override_at) = task.due_override_at {
-        let satisfied_after_override = action_events.iter().any(|e| e.occurred_at >= override_at);
+    // 4. Starlark `schedule_task` due override (active until completed/skipped at or after override boundary).
+    let typed_override = task
+        .due_override
+        .or_else(|| task.due_override_at.map(|at| DueOverride::At { at }));
+    let effective_override: Option<(NaiveDate, DateTime<Utc>, bool)> =
+        typed_override.map(|ov| match ov {
+            DueOverride::Date { date } => (date, start_of_local_day_utc(date, tz), true),
+            DueOverride::At { at } => (local_date_in_tz(at, tz), at, false),
+        });
+    if let Some((override_date, override_at, is_date_only)) = effective_override {
+        let satisfied_after_override = if is_date_only {
+            action_events
+                .iter()
+                .any(|e| local_date_in_tz(e.occurred_at, tz) >= override_date)
+        } else {
+            action_events.iter().any(|e| e.occurred_at >= override_at)
+        };
         if !satisfied_after_override {
-            let override_date = local_date_in_tz(override_at, tz);
+            let projected_due_at = if is_date_only {
+                None
+            } else {
+                Some(override_at)
+            };
             let lead_days = task.modifiers.lead_days.unwrap_or(DEFAULT_LEAD_DAYS).max(0);
             if override_date < today {
                 let late = (today - override_date).num_days();
@@ -708,19 +881,37 @@ pub fn project_task(
                     TaskStatusBucket::Overdue,
                     Some(dueness),
                     Some(override_date),
-                    Some(override_at),
+                    projected_due_at,
                     vec![override_date],
                     format!("{late}d late"),
                 );
             } else if override_date == today {
-                let dueness = if override_at <= now { 1.0 } else { 0.9 };
+                if is_date_only || override_at <= now {
+                    let reason = if is_date_only {
+                        "Today".to_string()
+                    } else {
+                        format!(
+                            "Today at {}",
+                            format_local_time(override_at.with_timezone(&tz))
+                        )
+                    };
+                    return base_projection(
+                        TaskStatusBucket::DueToday,
+                        Some(1.0),
+                        Some(override_date),
+                        projected_due_at,
+                        vec![override_date],
+                        reason,
+                    );
+                }
+                let local_time = override_at.with_timezone(&tz);
                 return base_projection(
-                    TaskStatusBucket::DueToday,
-                    Some(dueness),
+                    TaskStatusBucket::Upcoming,
+                    Some(0.9),
                     Some(override_date),
                     Some(override_at),
-                    vec![override_date],
-                    "Today".to_string(),
+                    Vec::new(),
+                    format!("Today at {}", format_local_time(local_time)),
                 );
             } else {
                 let days_until = (override_date - today).num_days();
@@ -734,7 +925,7 @@ pub fn project_task(
                     bucket,
                     Some(dueness),
                     Some(override_date),
-                    Some(override_at),
+                    projected_due_at,
                     Vec::new(),
                     format_days_until(days_until),
                 );
@@ -985,14 +1176,26 @@ pub fn project_task(
             pattern,
             miss_policy,
         } => {
-            // Season check: dormant outside active season.
+            let pause_while_away =
+                task.modifiers.away_behavior == Some(AwayBehavior::PauseWhileAway);
+            let merged_away = if pause_while_away {
+                merge_away_periods(away_periods)
+            } else {
+                Vec::new()
+            };
+
+            // Season check: dormant outside active season (respecting away filter on next wake-up slot).
             if let Some(season) = task.modifiers.season
                 && !is_in_season(today, season)
             {
                 let next_start = next_season_start(today, season);
-                let next_due =
-                    next_calendar_slot_on_or_after(pattern, created_date, Some(season), next_start)
-                        .or(Some(next_start));
+                let next_due = next_calendar_slot_on_or_after_filtered(
+                    pattern,
+                    created_date,
+                    Some(season),
+                    next_start,
+                    &merged_away,
+                );
                 return base_projection(
                     TaskStatusBucket::DormantSeason,
                     None,
@@ -1003,19 +1206,19 @@ pub fn project_task(
                 );
             }
 
-            // Away check: default for Calendar is KeepActive; PauseWhileAway freezes if today is away.
-            let pause_while_away =
-                task.modifiers.away_behavior == Some(AwayBehavior::PauseWhileAway);
+            // Away check: default for Calendar is KeepActive; PauseWhileAway freezes while away
+            // and skips slots falling inside away periods (preserving obligations from before departure).
             if pause_while_away
                 && let Some(ap) = away_periods
                     .iter()
                     .find(|p| p.start_date <= today && today <= p.end_date)
             {
-                let next_after_away = next_calendar_slot_on_or_after(
+                let next_after_away = next_calendar_slot_on_or_after_filtered(
                     pattern,
                     created_date,
                     task.modifiers.season,
-                    ap.end_date + Duration::days(1),
+                    add_days_clamped(ap.end_date, 1),
+                    &merged_away,
                 );
                 return base_projection(
                     TaskStatusBucket::PausedAway,
@@ -1028,7 +1231,12 @@ pub fn project_task(
             }
 
             let lead_days = task.modifiers.lead_days.unwrap_or(DEFAULT_LEAD_DAYS).max(0);
-            let start = pattern_start_date(pattern, created_date);
+            let base_start = pattern_start_date(pattern, created_date);
+            // Seasonal tasks waking up in a new season never carry unsatisfied debt from prior seasons.
+            let start = match task.modifiers.season {
+                Some(season) => base_start.max(current_season_start(today, season)),
+                None => base_start,
+            };
 
             match *miss_policy {
                 MissPolicy::Accumulate => {
@@ -1037,7 +1245,7 @@ pub fn project_task(
                     for ev in &action_events {
                         if let Some(occ) = ev.for_occurrence_date {
                             explicit_satisfied.insert(occ);
-                        } else {
+                        } else if local_date_in_tz(ev.occurred_at, tz) >= start {
                             fifo_count += 1;
                         }
                     }
@@ -1048,6 +1256,9 @@ pub fn project_task(
                     for slot in
                         CalendarSlotIter::new(pattern, created_date, task.modifiers.season, start)
                     {
+                        if slot < start || is_date_away(slot, &merged_away) {
+                            continue;
+                        }
                         if explicit_satisfied.contains(&slot) {
                             continue;
                         }
@@ -1133,11 +1344,12 @@ pub fn project_task(
                         None => start,
                     };
 
-                    let next_slot = next_calendar_slot_on_or_after(
+                    let next_slot = next_calendar_slot_on_or_after_filtered(
                         pattern,
                         created_date,
                         task.modifiers.season,
                         search_from,
+                        &merged_away,
                     );
 
                     match next_slot {
@@ -1215,7 +1427,7 @@ pub fn project_task(
                         task.modifiers.season,
                         min_search,
                     ) {
-                        if slot < min_search {
+                        if slot < min_search || is_date_away(slot, &merged_away) {
                             continue;
                         }
                         let slot_start = start_of_local_day_utc(slot, tz);
@@ -1532,7 +1744,7 @@ pub fn preview_schedule(
     let late_days = req
         .simulate_late_days
         .unwrap_or(DEFAULT_SIMULATE_LATE_DAYS)
-        .max(0) as i64;
+        .clamp(0, 3650) as i64;
     let miss_count = req
         .simulate_miss_count
         .unwrap_or(DEFAULT_SIMULATE_MISS_COUNT)
@@ -1587,7 +1799,7 @@ pub fn preview_schedule(
 
             let mut if_completed_late = Vec::with_capacity(count);
             if let Some(first) = upcoming.first() {
-                let mut late_cursor = first.date + Duration::days(late_days);
+                let mut late_cursor = add_days_clamped(first.date, late_days);
                 for i in 0..count {
                     let next = next_after_completion_date(
                         late_cursor,
@@ -1622,10 +1834,15 @@ pub fn preview_schedule(
             pattern,
             miss_policy,
         } => {
+            let anchor_fallback = req.anchor_fallback_date.unwrap_or(start_date);
+            let pause_while_away =
+                req.modifiers.away_behavior == Some(AwayBehavior::PauseWhileAway);
+            let skip_away: &[(NaiveDate, NaiveDate)] =
+                if pause_while_away { &merged_away } else { &[] };
             let total_needed = count.max(miss_count + 1) + 1;
             let raw_slots: Vec<NaiveDate> =
-                CalendarSlotIter::new(pattern, start_date, req.modifiers.season, start_date)
-                    .filter(|&d| d >= start_date)
+                CalendarSlotIter::new(pattern, anchor_fallback, req.modifiers.season, start_date)
+                    .filter(|&d| d >= start_date && !is_date_away(d, skip_away))
                     .take(total_needed)
                     .collect();
 
@@ -1641,15 +1858,15 @@ pub fn preview_schedule(
 
             let if_completed_late: Vec<PreviewOccurrence> = if let Some(&first) = raw_slots.first()
             {
-                let late_completion_date = first + Duration::days(late_days);
+                let late_completion_date = add_days_clamped(first, late_days);
                 let late_dates: Vec<NaiveDate> = match *miss_policy {
                     MissPolicy::Accumulate => {
                         raw_slots.iter().copied().skip(1).take(count).collect()
                     }
                     MissPolicy::Sticky | MissPolicy::Expire { .. } => {
-                        let after = late_completion_date + Duration::days(1);
-                        CalendarSlotIter::new(pattern, start_date, req.modifiers.season, after)
-                            .filter(|&d| d >= after)
+                        let after = add_days_clamped(late_completion_date, 1);
+                        CalendarSlotIter::new(pattern, anchor_fallback, req.modifiers.season, after)
+                            .filter(|&d| d >= after && !is_date_away(d, skip_away))
                             .take(count)
                             .collect()
                     }
@@ -1825,6 +2042,8 @@ mod tests {
             paused: false,
             snoozed_until: None,
             due_override_at: None,
+            due_override: None,
+            ownership_anchor_event_id: None,
             archived_at: None,
             created_at: dt_utc(2026, 1, 1, 12, 0),
             updated_at: dt_utc(2026, 1, 1, 12, 0),
@@ -2449,7 +2668,8 @@ mod tests {
         let p = project_task(&task, &[], &[], dt_utc(2026, 1, 16, 12, 0), UTC);
         assert_eq!(p.bucket, TaskStatusBucket::Overdue);
 
-        // Starlark due_override_at activates even on previously completed Once task
+        // Starlark due_override_at activates even on previously completed Once task:
+        // stays Upcoming until its scheduled timestamp, then enters DueToday.
         task.snoozed_until = None;
         let prev_done = make_event(TaskEventKind::Completed, dt_utc(2026, 1, 5, 10, 0), None);
         task.due_override_at = Some(dt_utc(2026, 2, 1, 18, 0));
@@ -2460,8 +2680,19 @@ mod tests {
             dt_utc(2026, 2, 1, 16, 0),
             UTC,
         );
-        assert_eq!(p.bucket, TaskStatusBucket::DueToday);
+        assert_eq!(p.bucket, TaskStatusBucket::Upcoming);
         assert_eq!(p.next_due_at, Some(dt_utc(2026, 2, 1, 18, 0)));
+        assert_eq!(p.reason, "Today at 6 PM");
+
+        let p_due = project_task(
+            &task,
+            std::slice::from_ref(&prev_done),
+            &[],
+            dt_utc(2026, 2, 1, 18, 0),
+            UTC,
+        );
+        assert_eq!(p_due.bucket, TaskStatusBucket::DueToday);
+        assert_eq!(p_due.next_due_at, Some(dt_utc(2026, 2, 1, 18, 0)));
 
         // Completing after override clears override and returns to Completed
         let after_done = make_event(TaskEventKind::Completed, dt_utc(2026, 2, 1, 19, 0), None);
@@ -2515,6 +2746,7 @@ mod tests {
                 ..Default::default()
             },
             start_date: Some(date(2026, 5, 2)), // Sat
+            anchor_fallback_date: None,
             count: Some(4),
             simulate_late_days: Some(3),
             simulate_miss_count: Some(2),
@@ -2539,6 +2771,7 @@ mod tests {
             },
             modifiers: TaskModifiers::default(),
             start_date: Some(date(2026, 5, 5)),
+            anchor_fallback_date: None,
             count: Some(3),
             simulate_late_days: Some(1),
             simulate_miss_count: Some(2),
@@ -2881,5 +3114,157 @@ mod tests {
         assert_eq!(json["missPolicy"]["graceHours"], 12);
         let back: Schedule = serde_json::from_value(json).unwrap();
         assert_eq!(back, sched);
+    }
+
+    #[test]
+    fn extreme_intervals_do_not_panic_projection() {
+        let mut huge_ac = make_task(Schedule::AfterCompletion {
+            interval: CalendarDuration {
+                count: i32::MAX,
+                unit: DurationUnit::Years,
+            },
+        });
+        huge_ac.modifiers.preferred_days = Some(PreferredDays {
+            weekdays: vec![Weekday::Sat],
+            mode: SnapMode::Next,
+        });
+        let p = project_task(&huge_ac, &[], &[], dt_utc(2026, 4, 1, 10, 0), UTC);
+        assert!(p.next_due_date.is_some());
+
+        let prev = preview_schedule(
+            &SchedulePreviewRequest {
+                schedule: huge_ac.schedule.clone(),
+                modifiers: huge_ac.modifiers.clone(),
+                start_date: Some(date(2026, 4, 1)),
+                anchor_fallback_date: None,
+                count: Some(2),
+                simulate_late_days: Some(i32::MAX),
+                simulate_miss_count: Some(2),
+                include_active_away_periods: Some(false),
+            },
+            &[],
+            dt_utc(2026, 4, 1, 10, 0),
+            UTC,
+        );
+        assert_eq!(prev.upcoming.len(), 2);
+
+        let huge_cal = make_task(Schedule::Calendar {
+            pattern: CalendarPattern::Daily {
+                every_n_days: i32::MAX,
+                anchor_date: Some(date(2026, 1, 1)),
+            },
+            miss_policy: MissPolicy::Accumulate,
+        });
+        let p2 = project_task(&huge_cal, &[], &[], dt_utc(2026, 4, 1, 10, 0), UTC);
+        assert_eq!(p2.bucket, TaskStatusBucket::Overdue);
+    }
+
+    #[test]
+    fn calendar_pause_while_away_skips_trip_slots_and_preserves_prior_debt() {
+        let mut task = make_task(Schedule::Calendar {
+            pattern: CalendarPattern::Weekly {
+                every_n_weeks: 1,
+                weekdays: vec![Weekday::Mon],
+                anchor_date: Some(date(2026, 6, 1)), // Mon Jun 1, Jun 8, Jun 15, Jun 22
+            },
+            miss_policy: MissPolicy::Accumulate,
+        });
+        task.modifiers.away_behavior = Some(AwayBehavior::PauseWhileAway);
+
+        let away = vec![AwayPeriod {
+            id: "a1".to_string(),
+            label: "Trip".to_string(),
+            start_date: date(2026, 6, 7),
+            end_date: date(2026, 6, 16), // covers Jun 8 and Jun 15
+            created_at: dt_utc(2026, 6, 1, 0, 0),
+        }];
+
+        // After returning on Jun 18: Jun 1 (before trip) is still open, Jun 8 & Jun 15 were skipped.
+        let p = project_task(&task, &[], &away, dt_utc(2026, 6, 18, 10, 0), UTC);
+        assert_eq!(p.bucket, TaskStatusBucket::Overdue);
+        assert_eq!(p.open_occurrence_dates, vec![date(2026, 6, 1)]);
+
+        // If Jun 1 was completed, returning on Jun 18 shows no overdue debt and next due Jun 22.
+        let done_jun1 = make_event(
+            TaskEventKind::Completed,
+            dt_utc(2026, 6, 1, 12, 0),
+            Some(date(2026, 6, 1)),
+        );
+        let p2 = project_task(&task, &[done_jun1], &away, dt_utc(2026, 6, 18, 10, 0), UTC);
+        assert_eq!(p2.bucket, TaskStatusBucket::Scheduled);
+        assert_eq!(p2.next_due_date, Some(date(2026, 6, 22)));
+
+        // Preview also skips away slots when PauseWhileAway is set.
+        let prev = preview_schedule(
+            &SchedulePreviewRequest {
+                schedule: task.schedule.clone(),
+                modifiers: task.modifiers.clone(),
+                start_date: Some(date(2026, 6, 1)),
+                anchor_fallback_date: None,
+                count: Some(3),
+                simulate_late_days: Some(3),
+                simulate_miss_count: Some(2),
+                include_active_away_periods: Some(true),
+            },
+            &away,
+            dt_utc(2026, 6, 1, 9, 0),
+            UTC,
+        );
+        let dates: Vec<NaiveDate> = prev.upcoming.iter().map(|o| o.date).collect();
+        assert_eq!(
+            dates,
+            vec![date(2026, 6, 1), date(2026, 6, 22), date(2026, 6, 29)]
+        );
+    }
+
+    #[test]
+    fn seasonal_calendar_task_wakes_without_prior_season_debt() {
+        let mut task = make_task(Schedule::Calendar {
+            pattern: CalendarPattern::MonthlyDay {
+                every_n_months: 1,
+                day: DayOfMonth::Day { day: 15 },
+                anchor_date: Some(date(2025, 4, 1)),
+            },
+            miss_policy: MissPolicy::Accumulate,
+        });
+        task.modifiers.season = Some(SeasonWindow {
+            start: MonthDay { month: 4, day: 1 },
+            end: MonthDay { month: 9, day: 30 },
+        });
+
+        // In April 2026 (new season): only Apr 15 2026 is upcoming; 2025 missed slots do not pile up.
+        let p = project_task(&task, &[], &[], dt_utc(2026, 4, 5, 10, 0), UTC);
+        assert_eq!(p.bucket, TaskStatusBucket::Scheduled);
+        assert_eq!(p.open_occurrence_count, 0);
+        assert_eq!(p.next_due_date, Some(date(2026, 4, 15)));
+    }
+
+    #[test]
+    fn preview_uses_anchor_fallback_date_independently_of_start_date() {
+        let prev = preview_schedule(
+            &SchedulePreviewRequest {
+                schedule: Schedule::Calendar {
+                    pattern: CalendarPattern::Weekly {
+                        every_n_weeks: 2,
+                        weekdays: vec![Weekday::Mon],
+                        anchor_date: None,
+                    },
+                    miss_policy: MissPolicy::Sticky,
+                },
+                modifiers: TaskModifiers::default(),
+                // Today is week 2 (Jun 8), while task was created in week 1 (Jun 1) -> next biweekly slot is Jun 15!
+                start_date: Some(date(2026, 6, 8)),
+                anchor_fallback_date: Some(date(2026, 6, 1)),
+                count: Some(2),
+                simulate_late_days: Some(3),
+                simulate_miss_count: Some(2),
+                include_active_away_periods: Some(false),
+            },
+            &[],
+            dt_utc(2026, 6, 8, 9, 0),
+            UTC,
+        );
+        let dates: Vec<NaiveDate> = prev.upcoming.iter().map(|o| o.date).collect();
+        assert_eq!(dates, vec![date(2026, 6, 15), date(2026, 6, 29)]);
     }
 }
