@@ -39,6 +39,7 @@ jobs:
       - uses: jdx/mise-action@v5
       - uses: gradle/actions/setup-gradle@v6
       - run: pnpm install --frozen-lockfile
+      - run: mise run api-gen
 
       # Without the key, Gradle would sign with the runner's throwaway debug
       # key.

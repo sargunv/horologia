@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - run: pnpm install --frozen-lockfile
+      - run: mise run api-gen
       - run: mise run test
       - run: pnpm --filter @horologia/web run build
       - run: pnpm --filter @horologia/mobile run typecheck
