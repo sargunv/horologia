@@ -1,15 +1,27 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
 use horologia_agent::AgentConfig;
 use horologia_core::HouseholdSettings;
 use horologia_store::Store;
 
 use crate::agent_runs::AgentRunRegistry;
+use crate::auth::{generate_random_hex, sha256_hex};
 use crate::error::AppResult;
 use crate::oidc::OidcService;
+
+const MOBILE_AUTH_CODE_TTL_SECONDS: i64 = 120;
+
+#[derive(Debug, Clone)]
+pub struct PendingMobileAuthCode {
+    pub user_id: String,
+    pub code_challenge: String,
+    pub expires_at: DateTime<Utc>,
+}
 
 /// Shared application state injected into Axum handlers.
 #[derive(Clone)]
@@ -26,6 +38,7 @@ pub struct AppState {
     pub version: String,
     pub agent_config: Option<AgentConfig>,
     pub agent_runs: Arc<AgentRunRegistry>,
+    mobile_auth_codes: Arc<Mutex<HashMap<String, PendingMobileAuthCode>>>,
 }
 
 impl AppState {
@@ -43,7 +56,41 @@ impl AppState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             agent_config: None,
             agent_runs: Arc::new(AgentRunRegistry::new()),
+            mobile_auth_codes: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Mints a short-lived, single-use mobile OIDC handoff code bound to a PKCE S256 challenge.
+    pub fn issue_mobile_auth_code(&self, user_id: String, code_challenge: String) -> String {
+        let code = generate_random_hex(32);
+        let code_hash = sha256_hex(&code);
+        let now = Utc::now();
+        let mut map = self
+            .mobile_auth_codes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, v| v.expires_at > now);
+        map.insert(
+            code_hash,
+            PendingMobileAuthCode {
+                user_id,
+                code_challenge,
+                expires_at: now + Duration::seconds(MOBILE_AUTH_CODE_TTL_SECONDS),
+            },
+        );
+        code
+    }
+
+    /// Atomically consumes a pending mobile auth code if unexpired.
+    pub fn take_mobile_auth_code(&self, code: &str) -> Option<PendingMobileAuthCode> {
+        let code_hash = sha256_hex(code);
+        let now = Utc::now();
+        let mut map = self
+            .mobile_auth_codes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, v| v.expires_at > now);
+        map.remove(&code_hash)
     }
 
     pub fn with_agent_config(mut self, agent_config: Option<AgentConfig>) -> Self {

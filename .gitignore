@@ -2,6 +2,11 @@
 **/node_modules
 /web/dist
 /web/src/routeTree.gen.ts
+/mobile/.expo
+/mobile/dist
+/mobile/android
+/mobile/ios
+/mobile/web-build
 /api/gen
 /packages/api-client/src/gen
 *.db

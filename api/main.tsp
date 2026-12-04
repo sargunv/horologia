@@ -611,6 +611,18 @@ interface Household {
     | ApiError;
 }
 
+model MobileOidcExchangeRequest {
+  code: string;
+  codeVerifier: string;
+  deviceName?: string;
+}
+
+model MobileOidcExchangeResponse {
+  token: string;
+  tokenId: string;
+  user: User;
+}
+
 @route("/auth")
 @tag("Auth")
 interface Auth {
@@ -624,6 +636,9 @@ interface Auth {
   @post @route("/logout") logout(): {
     @statusCode statusCode: 204;
   };
+  @post @route("/oidc/mobile/exchange") exchangeMobileOidc(
+    @body body: MobileOidcExchangeRequest,
+  ): MobileOidcExchangeResponse | ApiError;
 }
 
 @route("/users")

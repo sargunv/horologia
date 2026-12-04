@@ -93,6 +93,10 @@ pub fn v1_router() -> Router<AppState> {
         .route("/auth/logout", post(auth::logout))
         .route("/auth/oidc/login", get(auth::oidc_login))
         .route("/auth/oidc/callback", get(auth::oidc_callback))
+        .route(
+            "/auth/oidc/mobile/exchange",
+            post(auth::exchange_mobile_oidc),
+        )
         // Household
         .route("/household", get(household::get).patch(household::update))
         // Users

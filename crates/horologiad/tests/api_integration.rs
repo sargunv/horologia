@@ -3988,3 +3988,95 @@ async fn embedded_steward_sessions_tools_and_proposals() {
     );
     let _ = admin;
 }
+
+#[tokio::test]
+async fn mobile_oidc_pkce_handoff_and_bearer_logout() {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use sha2::{Digest, Sha256};
+
+    let app = TestApp::new().await;
+    let (admin, _cookie) = app.setup_admin().await;
+
+    // 1. Valid PKCE S256 exchange mints a bearer token and authenticates API calls
+    let verifier = "horologia-test-pkce-verifier-0123456789abcdefghijklmnopqrstuvwxyz";
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let code = app
+        .state
+        .issue_mobile_auth_code(admin.id.clone(), challenge.clone());
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/auth/oidc/mobile/exchange",
+            None,
+            None,
+            Some(json!({
+                "code": code,
+                "codeVerifier": verifier,
+                "deviceName": "Pixel 9"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let exchanged: Value = parse_json(&body);
+    let token = exchanged["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("horo_"));
+    assert_eq!(exchanged["user"]["id"], admin.id);
+
+    // Bearer token authenticates widget and tasks
+    let (status, _, _) = app
+        .json_request(Method::GET, "/api/v1/widget", None, Some(&token), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 2. Replaying the same code fails with 401
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/auth/oidc/mobile/exchange",
+            None,
+            None,
+            Some(json!({
+                "code": code,
+                "codeVerifier": verifier
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 3. Wrong PKCE verifier fails with 401 and consumes the code
+    let code2 = app
+        .state
+        .issue_mobile_auth_code(admin.id.clone(), challenge);
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/auth/oidc/mobile/exchange",
+            None,
+            None,
+            Some(json!({
+                "code": code2,
+                "codeVerifier": "wrong-verifier-0123456789abcdefghijklmnopqrstuvwxyz0123456"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 4. Logout with Bearer token revokes the device's token cleanly
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/auth/logout",
+            None,
+            Some(&token),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _, _) = app
+        .json_request(Method::GET, "/api/v1/widget", None, Some(&token), None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

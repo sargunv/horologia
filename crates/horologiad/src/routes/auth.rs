@@ -3,17 +3,21 @@ use axum::extract::{Query, State};
 use axum::http::header::{LOCATION, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use horologia_core::{User, slugify};
 use horologia_store::{NewUser, StoreError};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::auth::{
     OptionalAuthUser, build_oidc_state_cookie, clear_oidc_state_cookie, clear_session_cookie,
-    create_session_for_user, extract_oidc_state_cookie, extract_session_cookie, hash_password,
-    pick_accent_color, sha256_hex, verify_password, verify_trusted_origin,
+    create_session_for_user, extract_bearer_token, extract_oidc_state_cookie,
+    extract_session_cookie, generate_api_token, hash_password, pick_accent_color, sha256_hex,
+    verify_password, verify_trusted_origin,
 };
 use crate::error::{AppError, AppResult};
-use crate::oidc::OidcIdentity;
+use crate::oidc::{MobileOidcHandoff, OidcIdentity};
 use crate::routes::AppJson;
 use crate::state::AppState;
 use crate::validation::{validate_non_empty, validate_timezone};
@@ -55,12 +59,35 @@ pub struct AuthSessionResponse {
     pub user: User,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct OidcLoginQuery {
+    pub redirect_uri: Option<String>,
+    pub code_challenge: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct OidcCallbackQuery {
     pub code: Option<String>,
     pub state: Option<String>,
     pub error: Option<String>,
     pub error_description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileOidcExchangeRequest {
+    pub code: String,
+    pub code_verifier: String,
+    #[serde(default)]
+    pub device_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileOidcExchangeResponse {
+    pub token: String,
+    pub token_id: String,
+    pub user: User,
 }
 
 pub async fn status(
@@ -224,6 +251,15 @@ pub async fn login(
 
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
     verify_trusted_origin(&state, &headers, false)?;
+    if let Some(bearer) = extract_bearer_token(&headers) {
+        let hash = sha256_hex(&bearer);
+        if let Ok(Some((user, token))) = state.store.get_user_by_api_token_hash(&hash).await {
+            let _ = state
+                .store
+                .delete_api_token(&token.id, Some(&user.id))
+                .await;
+        }
+    }
     if let Some(session_token) = extract_session_cookie(&headers) {
         let hash = sha256_hex(&session_token);
         let _ = state.store.delete_session_by_token_hash(&hash).await;
@@ -244,7 +280,35 @@ fn oidc_binding_cookie_secure(state: &AppState, redirect_url: &str) -> bool {
             .starts_with("https://")
 }
 
-pub async fn oidc_login(State(state): State<AppState>) -> AppResult<Response> {
+fn is_valid_pkce_param(raw: &str) -> bool {
+    (43..=128).contains(&raw.len())
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+}
+
+fn validate_mobile_redirect_uri(state: &AppState, raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    if trimmed == "horologia://auth/callback" {
+        return Ok(trimmed.to_string());
+    }
+    if !state.secure_cookies
+        && trimmed.starts_with("exp://")
+        && trimmed.ends_with("/--/auth/callback")
+        && !trimmed.contains(['?', '#', ' ', '\r', '\n'])
+    {
+        return Ok(trimmed.to_string());
+    }
+    Err(AppError::bad_request(
+        "invalid_redirect_uri",
+        "Unsupported mobile redirect_uri (expected horologia://auth/callback)",
+    ))
+}
+
+pub async fn oidc_login(
+    State(state): State<AppState>,
+    Query(query): Query<OidcLoginQuery>,
+) -> AppResult<Response> {
     let Some(oidc) = &state.oidc else {
         return Err(AppError::not_implemented(
             "oidc_not_configured",
@@ -252,7 +316,31 @@ pub async fn oidc_login(State(state): State<AppState>) -> AppResult<Response> {
         ));
     };
 
-    let (auth_url, binding_token) = oidc.begin_login().await?;
+    let mobile_handoff = match (query.redirect_uri, query.code_challenge) {
+        (None, None) => None,
+        (Some(redirect_raw), Some(challenge_raw)) => {
+            let redirect_uri = validate_mobile_redirect_uri(&state, &redirect_raw)?;
+            let code_challenge = challenge_raw.trim().to_string();
+            if !is_valid_pkce_param(&code_challenge) {
+                return Err(AppError::bad_request(
+                    "invalid_pkce",
+                    "Invalid PKCE code_challenge",
+                ));
+            }
+            Some(MobileOidcHandoff {
+                redirect_uri,
+                code_challenge,
+            })
+        }
+        _ => {
+            return Err(AppError::bad_request(
+                "invalid_mobile_oidc",
+                "Both redirect_uri and code_challenge are required for mobile OIDC login",
+            ));
+        }
+    };
+
+    let (auth_url, binding_token) = oidc.begin_login(mobile_handoff).await?;
     let location = HeaderValue::from_str(&auth_url)
         .map_err(|e| AppError::internal(format!("Invalid OIDC authorization URL: {e}")))?;
     let secure_binding = oidc_binding_cookie_secure(&state, oidc.redirect_url());
@@ -304,18 +392,90 @@ pub async fn oidc_callback(
         ));
     };
 
-    let identity = oidc
+    let (identity, mobile_handoff) = oidc
         .finish_callback(&code, &csrf_state, &binding_token)
         .await?;
     let user = resolve_oidc_user(&state, identity).await?;
+    let clear_binding = clear_oidc_state_cookie(secure_binding);
+
+    if let Some(handoff) = mobile_handoff {
+        let mobile_code = state.issue_mobile_auth_code(user.id, handoff.code_challenge);
+        let redirect_target = format!("{}?code={mobile_code}", handoff.redirect_uri);
+        let location = HeaderValue::from_str(&redirect_target)
+            .map_err(|e| AppError::internal(format!("Invalid mobile redirect URI: {e}")))?;
+        let mut resp_headers = HeaderMap::new();
+        resp_headers.append(SET_COOKIE, clear_binding);
+        resp_headers.insert(LOCATION, location);
+        return Ok((StatusCode::FOUND, resp_headers).into_response());
+    }
 
     let session_cookie = create_session_for_user(&state, &user.id).await?;
-    let clear_binding = clear_oidc_state_cookie(secure_binding);
     let mut resp_headers = HeaderMap::new();
     resp_headers.append(SET_COOKIE, session_cookie);
     resp_headers.append(SET_COOKIE, clear_binding);
     resp_headers.insert(LOCATION, HeaderValue::from_static("/"));
     Ok((StatusCode::FOUND, resp_headers).into_response())
+}
+
+pub async fn exchange_mobile_oidc(
+    State(state): State<AppState>,
+    AppJson(req): AppJson<MobileOidcExchangeRequest>,
+) -> AppResult<Json<MobileOidcExchangeResponse>> {
+    let code = req.code.trim();
+    let verifier = req.code_verifier.trim();
+    if code.is_empty() || !is_valid_pkce_param(verifier) {
+        return Err(AppError::bad_request(
+            "invalid_mobile_code",
+            "Invalid authorization code or PKCE verifier",
+        ));
+    }
+
+    let Some(pending) = state.take_mobile_auth_code(code) else {
+        return Err(AppError::unauthorized(
+            "invalid_mobile_code",
+            "Authorization code is invalid or has expired",
+        ));
+    };
+
+    let expected_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    if expected_challenge != pending.code_challenge {
+        return Err(AppError::unauthorized(
+            "invalid_pkce",
+            "PKCE verification failed",
+        ));
+    }
+
+    let Some(user) = state.store.get_user(&pending.user_id).await? else {
+        return Err(AppError::unauthorized(
+            "user_not_found",
+            "User account no longer exists",
+        ));
+    };
+    if user.disabled {
+        return Err(AppError::forbidden(
+            "account_disabled",
+            "Your account has been disabled by a household admin.",
+        ));
+    }
+
+    let raw_name = req
+        .device_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Mobile app");
+    let token_name: String = raw_name.chars().take(64).collect();
+    let (plaintext, prefix, token_hash) = generate_api_token();
+    let token_record = state
+        .store
+        .create_api_token(&user.id, &token_name, &prefix, &token_hash)
+        .await?;
+
+    Ok(Json(MobileOidcExchangeResponse {
+        token: plaintext,
+        token_id: token_record.id,
+        user,
+    }))
 }
 
 /// Resolves or provisions a Horologia [`User`] from a verified [`OidcIdentity`].

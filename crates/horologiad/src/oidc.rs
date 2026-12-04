@@ -91,10 +91,18 @@ impl<'c> AsyncHttpClient<'c> for OidcHttpClient {
     }
 }
 
+/// Mobile OIDC PKCE handoff parameters carried through an Authorization Code flow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MobileOidcHandoff {
+    pub redirect_uri: String,
+    pub code_challenge: String,
+}
+
 struct PendingOidcState {
     pkce_verifier: PkceCodeVerifier,
     nonce: Nonce,
     binding_hash: String,
+    mobile_handoff: Option<MobileOidcHandoff>,
     expires_at: DateTime<Utc>,
 }
 
@@ -151,7 +159,10 @@ impl OidcService {
     }
 
     /// Starts an Authorization Code + PKCE login flow and returns `(auth_url, browser_binding_token)`.
-    pub async fn begin_login(&self) -> AppResult<(String, String)> {
+    pub async fn begin_login(
+        &self,
+        mobile_handoff: Option<MobileOidcHandoff>,
+    ) -> AppResult<(String, String)> {
         let metadata = self.provider_metadata().await?.clone();
         let redirect_url = RedirectUrl::new(self.config.redirect_url.clone())
             .map_err(|e| AppError::internal(format!("Invalid OIDC redirect URL: {e}")))?;
@@ -187,6 +198,7 @@ impl OidcService {
                 pkce_verifier,
                 nonce,
                 binding_hash,
+                mobile_handoff,
                 expires_at: now + Duration::minutes(OIDC_STATE_TTL_MINUTES),
             },
         );
@@ -201,7 +213,7 @@ impl OidcService {
         code: &str,
         state: &str,
         binding_token: &str,
-    ) -> AppResult<OidcIdentity> {
+    ) -> AppResult<(OidcIdentity, Option<MobileOidcHandoff>)> {
         let provided_hash = sha256_hex(binding_token);
         let pending_entry = {
             let now = Utc::now();
@@ -333,10 +345,13 @@ impl OidcService {
             (None, None, None, None)
         };
 
-        Ok(merge_oidc_identity(
-            subject,
-            (id_preferred_username, id_name, id_email, id_email_verified),
-            (ui_preferred_username, ui_name, ui_email, ui_email_verified),
+        Ok((
+            merge_oidc_identity(
+                subject,
+                (id_preferred_username, id_name, id_email, id_email_verified),
+                (ui_preferred_username, ui_name, ui_email, ui_email_verified),
+            ),
+            entry.mobile_handoff,
         ))
     }
 }

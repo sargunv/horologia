@@ -1,0 +1,63 @@
+{
+  "expo": {
+    "name": "Horologia",
+    "slug": "horologia",
+    "version": "0.4.2",
+    "orientation": "portrait",
+    "scheme": "horologia",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#faf8f4"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.sargunv.horologia",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "dev.sargunv.horologia",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#2d5a47"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-web-browser",
+      [
+        "expo-widgets",
+        {
+          "bundleIdentifier": "dev.sargunv.horologia.widgets",
+          "groupIdentifier": "group.dev.sargunv.horologia",
+          "enableAndroid": true,
+          "widgets": [
+            {
+              "name": "HorologiaDueWidget",
+              "displayName": "Horologia Due",
+              "description": "Calm snapshot of overdue and due-today household tasks.",
+              "supportedFamilies": [
+                "systemSmall",
+                "systemMedium",
+                "systemLarge"
+              ],
+              "android": {
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both"
+              }
+            }
+          ]
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
