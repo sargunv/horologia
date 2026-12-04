@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import {
   AlertCircle,
   CheckCircle2,
@@ -50,7 +51,6 @@ import { computeLineDiff, type DiffLine } from "../lib/diff";
 import { formatStarlark } from "../lib/format";
 import { useLspStatus } from "../lib/lsp-client";
 import { useAreas, useTasks, useUsers } from "../lib/queries";
-import { useSteward } from "../lib/steward";
 import { useToast } from "../lib/toast";
 import { Button, Kbd } from "../ui/Button";
 import { cn } from "../ui/cn";
@@ -172,7 +172,7 @@ function inferTriggerSlug(
 export function RulesPage() {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
-  const steward = useSteward();
+  const navigate = useNavigate();
   const rulesQuery = useQuery({
     queryKey: queryKeys.rules,
     queryFn: async () => unwrapData(await api.GET("/rules")),
@@ -573,9 +573,13 @@ export function RulesPage() {
                 variant="secondary"
                 size="sm"
                 onClick={() =>
-                  steward.openWithPrompt(
-                    "Draft a Starlark automation rule for our household: ",
-                  )
+                  void navigate({
+                    to: "/steward",
+                    search: {
+                      prompt:
+                        "Draft a Starlark automation rule for our household: ",
+                    },
+                  })
                 }
               >
                 <Sparkles className="h-3.5 w-3.5 text-sage" />
@@ -656,11 +660,14 @@ export function RulesPage() {
                   variant="ghost"
                   size="sm"
                   onClick={() =>
-                    steward.openWithPrompt(
-                      activeRule
-                        ? `Help me update the "${activeRule.name}" rule (${activeRule.slug}): `
-                        : "Draft a Starlark automation rule for our household: ",
-                    )
+                    void navigate({
+                      to: "/steward",
+                      search: {
+                        prompt: activeRule
+                          ? `Help me update the "${activeRule.name}" rule (${activeRule.slug}): `
+                          : "Draft a Starlark automation rule for our household: ",
+                      },
+                    })
                   }
                   title="Ask Steward to draft or edit this rule"
                   className="hidden sm:inline-flex"

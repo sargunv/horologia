@@ -19,11 +19,10 @@ use rig_agent::agent::MultiTurnStreamItem;
 use rig_core::message::Message;
 use rig_core::providers::openai::OpenAIConfig;
 use rig_core::streaming::{Item, StreamEvent};
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use schemars::{JsonSchema, schema_for};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use thiserror::Error;
 use tokio::sync::Mutex;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -247,11 +246,14 @@ pub struct ProposeCreateTaskArgs {
     pub notes: Option<String>,
     /// Optional area name, slug, or ID.
     pub area: Option<String>,
-    /// Optional Ownership JSON (e.g. {"kind":"unassigned"}, {"kind":"fixed","userId":"..."}, {"kind":"rotating","userIds":[...],"nextIndex":0}).
+    /// Optional Ownership object (e.g. {"kind":"unassigned"}, {"kind":"fixed","userId":"..."}, {"kind":"rotating","userIds":[...],"nextIndex":0}).
+    #[schemars(with = "Option<Ownership>")]
     pub ownership: Option<Value>,
-    /// Schedule JSON matching Horologia's Schedule schema.
+    /// Schedule object matching Horologia's Schedule schema.
+    #[schemars(with = "Schedule")]
     pub schedule: Value,
-    /// Optional TaskModifiers JSON (preferredDays, season, leadDays, leadDueness, awayBehavior).
+    /// Optional TaskModifiers object (preferredDays, season, leadDays, leadDueness, awayBehavior).
+    #[schemars(with = "Option<TaskModifiers>")]
     pub modifiers: Option<Value>,
     /// Optional paused flag (default false).
     pub paused: Option<bool>,
@@ -269,11 +271,14 @@ pub struct TaskUpdateSpec {
     pub notes: Option<String>,
     /// Optional new area name, slug, ID, or empty string to clear area.
     pub area: Option<String>,
-    /// Optional new Ownership JSON.
+    /// Optional new Ownership object.
+    #[schemars(with = "Option<Ownership>")]
     pub ownership: Option<Value>,
-    /// Optional new Schedule JSON.
+    /// Optional new Schedule object.
+    #[schemars(with = "Option<Schedule>")]
     pub schedule: Option<Value>,
-    /// Optional new TaskModifiers JSON (replaces task modifiers; omit to leave unchanged).
+    /// Optional new TaskModifiers object (replaces task modifiers; omit to leave unchanged).
+    #[schemars(with = "Option<TaskModifiers>")]
     pub modifiers: Option<Value>,
     /// Optional paused flag.
     pub paused: Option<bool>,
@@ -326,14 +331,36 @@ struct EmptyArgs {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct PreviewScheduleArgs {
-    /// Schedule JSON matching Horologia's Schedule schema.
+    /// Schedule object matching Horologia's Schedule schema.
+    #[schemars(with = "Schedule")]
     schedule: Value,
-    /// Optional TaskModifiers JSON.
+    /// Optional TaskModifiers object.
+    #[schemars(with = "Option<TaskModifiers>")]
     modifiers: Option<Value>,
     /// Number of upcoming occurrences to preview (default 5, max 20).
     count: Option<i32>,
     /// Optional start date in YYYY-MM-DD.
     start_date: Option<String>,
+}
+
+/// Parses a structured JSON argument that may arrive either as a JSON object or
+/// as a JSON-encoded string from an LLM tool call.
+pub fn parse_json_or_string<T: DeserializeOwned>(value: Value) -> std::result::Result<T, String> {
+    match value {
+        Value::String(s) => serde_json::from_str::<T>(s.trim()).map_err(|e| e.to_string()),
+        other => serde_json::from_value::<T>(other).map_err(|e| e.to_string()),
+    }
+}
+
+/// Parses an optional structured JSON argument, treating `None`, `null`, or empty string as `None`.
+pub fn parse_optional_json_or_string<T: DeserializeOwned>(
+    value: Option<Value>,
+) -> std::result::Result<Option<T>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
+        Some(other) => parse_json_or_string(other).map(Some),
+    }
 }
 
 /// In-process Horologia backend operations exposed to the embedded `rig-agent` tools.
@@ -387,9 +414,13 @@ pub trait StewardBackend: Send + Sync + 'static {
     ) -> BoxFuture<'_, Result<AgentProposalRecord>>;
 }
 
-#[derive(Debug, Error)]
-#[error("{0}")]
-struct ToolErr(String);
+fn tool_err_invalid(msg: impl Into<String>) -> ToolExecutionError {
+    ToolExecutionError::invalid_args(msg)
+}
+
+fn tool_err_other(msg: impl Into<String>) -> ToolExecutionError {
+    ToolExecutionError::other(msg)
+}
 
 fn truncate_str(s: &str, max_bytes: usize) -> String {
     if s.len() <= max_bytes {
@@ -422,10 +453,15 @@ impl ToolRecorder {
         }
     }
 
-    async fn record(&self, tool: &str, arguments: Value, result: &Result<String, ToolErr>) {
+    async fn record(
+        &self,
+        tool: &str,
+        arguments: Value,
+        result: &std::result::Result<String, ToolExecutionError>,
+    ) {
         let (ok, text) = match result {
             Ok(s) => (true, truncate_str(s, 3000)),
-            Err(e) => (false, truncate_str(&e.0, 1200)),
+            Err(e) => (false, truncate_str(&e.to_string(), 1200)),
         };
         self.calls.lock().await.push(AgentToolCallRecord {
             tool: tool.to_string(),
@@ -457,7 +493,7 @@ impl Tool for GetHouseholdOverviewTool {
     const NAME: &'static str = "get_household_overview";
     type Args = EmptyArgs;
     type Output = String;
-    type Error = ToolErr;
+    type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "Read household name, timezone, current local date/time, members (ids, usernames, names), areas with task counts, and away periods."
@@ -466,13 +502,17 @@ impl Tool for GetHouseholdOverviewTool {
     fn parameters(&self) -> Value {
         schema_json::<Self::Args>()
     }
-    async fn call(&self, _ctx: &mut ToolContext, _args: Self::Args) -> Result<String, ToolErr> {
+    async fn call(
+        &self,
+        _ctx: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<String, ToolExecutionError> {
         let out = self
             .backend
             .get_household_overview()
             .await
             .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
-            .map_err(|e| ToolErr(e.to_string()));
+            .map_err(|e| ToolExecutionError::invalid_args(e.to_string()));
         self.rec.record(Self::NAME, json!({}), &out).await;
         out
     }
@@ -487,7 +527,7 @@ impl Tool for ListTasksTool {
     const NAME: &'static str = "list_tasks";
     type Args = ListTasksArgs;
     type Output = String;
-    type Error = ToolErr;
+    type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "List tasks with live schedule projections (slug, area, schedule, modifiers, bucket, dueness, nextDueDate, effectiveAssigneeId, lastCompletedAt)."
@@ -496,7 +536,11 @@ impl Tool for ListTasksTool {
     fn parameters(&self) -> Value {
         schema_json::<Self::Args>()
     }
-    async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolErr> {
+    async fn call(
+        &self,
+        _ctx: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<String, ToolExecutionError> {
         let arg_val = json!({
             "area": args.area,
             "bucket": args.bucket,
@@ -508,7 +552,7 @@ impl Tool for ListTasksTool {
             .list_tasks(args)
             .await
             .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
-            .map_err(|e| ToolErr(e.to_string()));
+            .map_err(|e| ToolExecutionError::invalid_args(e.to_string()));
         self.rec.record(Self::NAME, arg_val, &out).await;
         out
     }
@@ -523,7 +567,7 @@ impl Tool for ListTaskEventsTool {
     const NAME: &'static str = "list_task_events";
     type Args = ListEventsArgs;
     type Output = String;
-    type Error = ToolErr;
+    type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "List recent task completion, skip, snooze, and rule events (optionally filtered to one task) to answer 'when did we last...?' questions."
@@ -532,7 +576,11 @@ impl Tool for ListTaskEventsTool {
     fn parameters(&self) -> Value {
         schema_json::<Self::Args>()
     }
-    async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolErr> {
+    async fn call(
+        &self,
+        _ctx: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<String, ToolExecutionError> {
         let arg_val = json!({
             "task": args.task,
             "limit": args.limit,
@@ -542,7 +590,7 @@ impl Tool for ListTaskEventsTool {
             .list_task_events(args)
             .await
             .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
-            .map_err(|e| ToolErr(e.to_string()));
+            .map_err(|e| ToolExecutionError::invalid_args(e.to_string()));
         self.rec.record(Self::NAME, arg_val, &out).await;
         out
     }
@@ -557,7 +605,7 @@ impl Tool for ListRulesTool {
     const NAME: &'static str = "list_rules";
     type Args = EmptyArgs;
     type Output = String;
-    type Error = ToolErr;
+    type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "List all Starlark automation rules with their id, slug, name, mode, source code, and recent execution records."
@@ -566,13 +614,17 @@ impl Tool for ListRulesTool {
     fn parameters(&self) -> Value {
         schema_json::<Self::Args>()
     }
-    async fn call(&self, _ctx: &mut ToolContext, _args: Self::Args) -> Result<String, ToolErr> {
+    async fn call(
+        &self,
+        _ctx: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<String, ToolExecutionError> {
         let out = self
             .backend
             .list_rules()
             .await
             .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
-            .map_err(|e| ToolErr(e.to_string()));
+            .map_err(|e| ToolExecutionError::invalid_args(e.to_string()));
         self.rec.record(Self::NAME, json!({}), &out).await;
         out
     }
@@ -587,7 +639,7 @@ impl Tool for PreviewScheduleTool {
     const NAME: &'static str = "preview_schedule";
     type Args = PreviewScheduleArgs;
     type Output = String;
-    type Error = ToolErr;
+    type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "Preview upcoming dates and late/missed behavior for a candidate Schedule + TaskModifiers using Horologia's pure Rust recurrence kernel."
@@ -596,7 +648,11 @@ impl Tool for PreviewScheduleTool {
     fn parameters(&self) -> Value {
         schema_json::<Self::Args>()
     }
-    async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolErr> {
+    async fn call(
+        &self,
+        _ctx: &mut ToolContext,
+        args: Self::Args,
+    ) -> std::result::Result<String, ToolExecutionError> {
         let arg_val = json!({
             "schedule": args.schedule,
             "modifiers": args.modifiers,
@@ -604,19 +660,18 @@ impl Tool for PreviewScheduleTool {
             "start_date": args.start_date,
         });
         let out = async {
-            let schedule: Schedule = serde_json::from_value(args.schedule)
-                .map_err(|e| ToolErr(format!("invalid schedule JSON: {e}")))?;
-            let modifiers: TaskModifiers = match args.modifiers {
-                Some(v) => serde_json::from_value(v)
-                    .map_err(|e| ToolErr(format!("invalid modifiers JSON: {e}")))?,
-                None => TaskModifiers::default(),
-            };
-            let start_date = match args.start_date {
-                Some(ref raw) => Some(
-                    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
-                        .map_err(|e| ToolErr(format!("invalid start_date `{raw}`: {e}")))?,
-                ),
-                None => None,
+            let schedule: Schedule = parse_json_or_string(args.schedule)
+                .map_err(|e| tool_err_invalid(format!("invalid schedule JSON: {e}")))?;
+            let modifiers: TaskModifiers = parse_optional_json_or_string(args.modifiers)
+                .map_err(|e| tool_err_invalid(format!("invalid modifiers JSON: {e}")))?
+                .unwrap_or_default();
+            let start_date = match args.start_date.as_deref().map(str::trim) {
+                Some(raw) if !raw.is_empty() => {
+                    Some(NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|e| {
+                        tool_err_invalid(format!("invalid start_date `{raw}`: {e}"))
+                    })?)
+                }
+                _ => None,
             };
             let req = SchedulePreviewRequest {
                 schedule,
@@ -632,8 +687,8 @@ impl Tool for PreviewScheduleTool {
                 .backend
                 .preview_schedule(req)
                 .await
-                .map_err(|e| ToolErr(e.to_string()))?;
-            serde_json::to_string_pretty(&resp).map_err(|e| ToolErr(e.to_string()))
+                .map_err(|e| tool_err_invalid(e.to_string()))?;
+            serde_json::to_string_pretty(&resp).map_err(|e| tool_err_other(e.to_string()))
         }
         .await;
         self.rec.record(Self::NAME, arg_val, &out).await;
@@ -650,7 +705,7 @@ impl Tool for SimulateRuleTool {
     const NAME: &'static str = "simulate_rule";
     type Args = SimulateRuleArgs;
     type Output = String;
-    type Error = ToolErr;
+    type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "Validate and dry-run a Starlark rule against live household state for up to 90 days without mutating any data."
@@ -659,7 +714,11 @@ impl Tool for SimulateRuleTool {
     fn parameters(&self) -> Value {
         schema_json::<Self::Args>()
     }
-    async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolErr> {
+    async fn call(
+        &self,
+        _ctx: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<String, ToolExecutionError> {
         let arg_val = json!({
             "days": args.days,
             "trigger_kind": args.trigger_kind,
@@ -674,7 +733,7 @@ impl Tool for SimulateRuleTool {
                 Some("overdue") => Some(SimulateTriggerKind::Overdue),
                 Some("day_tick") => Some(SimulateTriggerKind::DayTick),
                 Some(other) => {
-                    return Err(ToolErr(format!(
+                    return Err(ToolExecutionError::invalid_args(format!(
                         "invalid trigger_kind `{other}` (expected completed, skipped, overdue, or day_tick)"
                     )));
                 }
@@ -684,8 +743,8 @@ impl Tool for SimulateRuleTool {
                 .backend
                 .simulate_rule(args.source, days, trigger_kind, args.trigger_task)
                 .await
-                .map_err(|e| ToolErr(e.to_string()))?;
-            serde_json::to_string_pretty(&val).map_err(|e| ToolErr(e.to_string()))
+                .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))?;
+            serde_json::to_string_pretty(&val).map_err(|e| ToolExecutionError::invalid_args(e.to_string()))
         }
         .await;
         self.rec.record(Self::NAME, arg_val, &out).await;
@@ -709,7 +768,7 @@ impl Tool for ProposeCreateTaskTool {
     const NAME: &'static str = "propose_create_task";
     type Args = ProposeCreateTaskArgs;
     type Output = String;
-    type Error = ToolErr;
+    type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "Validate and propose creating a new household task (applies immediately in direct mode, or presents an approval card in propose mode)."
@@ -718,7 +777,11 @@ impl Tool for ProposeCreateTaskTool {
     fn parameters(&self) -> Value {
         schema_json::<Self::Args>()
     }
-    async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolErr> {
+    async fn call(
+        &self,
+        _ctx: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<String, ToolExecutionError> {
         let arg_val = json!({
             "title": args.title,
             "area": args.area,
@@ -736,9 +799,10 @@ impl Tool for ProposeCreateTaskTool {
         {
             Ok(proposal) => {
                 self.rec.emit_proposal(proposal.clone());
-                serde_json::to_string_pretty(&proposal).map_err(|e| ToolErr(e.to_string()))
+                serde_json::to_string_pretty(&proposal)
+                    .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))
             }
-            Err(e) => Err(ToolErr(e.to_string())),
+            Err(e) => Err(ToolExecutionError::invalid_args(e.to_string())),
         };
         self.rec.record(Self::NAME, arg_val, &out).await;
         out
@@ -757,7 +821,7 @@ impl Tool for ProposeUpdateTasksTool {
     const NAME: &'static str = "propose_update_tasks";
     type Args = ProposeUpdateTasksArgs;
     type Output = String;
-    type Error = ToolErr;
+    type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "Validate and propose updating one or more existing tasks (schedules, seasons, modifiers, areas, ownership, notes, or pause state)."
@@ -766,7 +830,11 @@ impl Tool for ProposeUpdateTasksTool {
     fn parameters(&self) -> Value {
         schema_json::<Self::Args>()
     }
-    async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolErr> {
+    async fn call(
+        &self,
+        _ctx: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<String, ToolExecutionError> {
         let arg_val = json!({
             "title": args.title,
             "count": args.updates.len(),
@@ -783,9 +851,10 @@ impl Tool for ProposeUpdateTasksTool {
         {
             Ok(proposal) => {
                 self.rec.emit_proposal(proposal.clone());
-                serde_json::to_string_pretty(&proposal).map_err(|e| ToolErr(e.to_string()))
+                serde_json::to_string_pretty(&proposal)
+                    .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))
             }
-            Err(e) => Err(ToolErr(e.to_string())),
+            Err(e) => Err(ToolExecutionError::invalid_args(e.to_string())),
         };
         self.rec.record(Self::NAME, arg_val, &out).await;
         out
@@ -804,7 +873,7 @@ impl Tool for ProposeAwayPeriodTool {
     const NAME: &'static str = "propose_away_period";
     type Args = ProposeAwayPeriodArgs;
     type Output = String;
-    type Error = ToolErr;
+    type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "Validate and propose creating a household away period (freezing after-completion clocks and pausing away-paused routines)."
@@ -813,7 +882,11 @@ impl Tool for ProposeAwayPeriodTool {
     fn parameters(&self) -> Value {
         schema_json::<Self::Args>()
     }
-    async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolErr> {
+    async fn call(
+        &self,
+        _ctx: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<String, ToolExecutionError> {
         let arg_val = json!({
             "label": args.label,
             "start_date": args.start_date,
@@ -831,9 +904,10 @@ impl Tool for ProposeAwayPeriodTool {
         {
             Ok(proposal) => {
                 self.rec.emit_proposal(proposal.clone());
-                serde_json::to_string_pretty(&proposal).map_err(|e| ToolErr(e.to_string()))
+                serde_json::to_string_pretty(&proposal)
+                    .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))
             }
-            Err(e) => Err(ToolErr(e.to_string())),
+            Err(e) => Err(ToolExecutionError::invalid_args(e.to_string())),
         };
         self.rec.record(Self::NAME, arg_val, &out).await;
         out
@@ -852,7 +926,7 @@ impl Tool for ProposeRuleTool {
     const NAME: &'static str = "propose_rule";
     type Args = ProposeRuleArgs;
     type Output = String;
-    type Error = ToolErr;
+    type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "Validate, run a 60-day dry-run simulation, and propose creating or updating a Starlark automation rule."
@@ -861,7 +935,11 @@ impl Tool for ProposeRuleTool {
     fn parameters(&self) -> Value {
         schema_json::<Self::Args>()
     }
-    async fn call(&self, _ctx: &mut ToolContext, args: Self::Args) -> Result<String, ToolErr> {
+    async fn call(
+        &self,
+        _ctx: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<String, ToolExecutionError> {
         let arg_val = json!({
             "rule_id": args.rule_id,
             "name": args.name,
@@ -879,9 +957,10 @@ impl Tool for ProposeRuleTool {
         {
             Ok(proposal) => {
                 self.rec.emit_proposal(proposal.clone());
-                serde_json::to_string_pretty(&proposal).map_err(|e| ToolErr(e.to_string()))
+                serde_json::to_string_pretty(&proposal)
+                    .map_err(|e| ToolExecutionError::invalid_args(e.to_string()))
             }
-            Err(e) => Err(ToolErr(e.to_string())),
+            Err(e) => Err(ToolExecutionError::invalid_args(e.to_string())),
         };
         self.rec.record(Self::NAME, arg_val, &out).await;
         out
@@ -1240,4 +1319,72 @@ where
         tool_calls,
         parts,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_schedule_schema_emits_typed_schedule_and_modifiers() {
+        let schema = schema_json::<PreviewScheduleArgs>();
+        let props = schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .expect("properties object");
+        assert!(
+            props.get("schedule").is_some_and(Value::is_object),
+            "schedule schema must be an object/ref, not boolean true: {schema}"
+        );
+        assert!(
+            props.get("modifiers").is_some_and(Value::is_object),
+            "modifiers schema must be an object/ref, not boolean true: {schema}"
+        );
+    }
+
+    #[test]
+    fn parse_json_or_string_accepts_objects_and_stringified_json() {
+        // Exact payloads DeepSeek emitted as JSON-encoded strings
+        let once: Schedule =
+            parse_json_or_string(json!(r#"{"kind": "once", "due": "2026-12-20"}"#)).unwrap();
+        assert!(matches!(once, Schedule::Once { due: Some(_) }));
+
+        let weekly: Schedule = parse_json_or_string(json!(
+            r#"{"kind": "calendar", "pattern": {"kind": "weekly", "everyNWeeks": 1, "weekdays": ["sat"], "anchorDate": null}, "missPolicy": {"kind": "sticky"}}"#
+        ))
+        .unwrap();
+        assert!(matches!(weekly, Schedule::Calendar { .. }));
+
+        let mods: Option<TaskModifiers> = parse_optional_json_or_string(Some(json!(
+            r#"{"season": {"start": {"month": 4, "day": 1}, "end": {"month": 10, "day": 31}}, "leadDays": 2}"#
+        )))
+        .unwrap();
+        assert!(mods.unwrap().season.is_some());
+
+        // Native JSON objects also work directly
+        let obj_once: Schedule =
+            parse_json_or_string(json!({"kind": "once", "due": "2026-12-20"})).unwrap();
+        assert_eq!(once, obj_once);
+
+        // Null and empty string modifiers normalize to None
+        assert!(
+            parse_optional_json_or_string::<TaskModifiers>(Some(Value::Null))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            parse_optional_json_or_string::<TaskModifiers>(Some(json!("")))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn tool_execution_error_preserves_model_visible_message() {
+        let err = tool_err_invalid("invalid schedule JSON: missing field `kind`");
+        assert_eq!(
+            err.model_output().as_text(),
+            Some("invalid schedule JSON: missing field `kind`")
+        );
+    }
 }

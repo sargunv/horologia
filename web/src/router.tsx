@@ -18,6 +18,10 @@ const LazyRulesPage = lazy(() =>
   import("./routes/RulesPage").then((mod) => ({ default: mod.RulesPage })),
 );
 
+const LazyStewardPage = lazy(() =>
+  import("./routes/StewardPage").then((mod) => ({ default: mod.StewardPage })),
+);
+
 function RulesRouteComponent() {
   return (
     <Suspense
@@ -30,6 +34,26 @@ function RulesRouteComponent() {
       <LazyRulesPage />
     </Suspense>
   );
+}
+
+function StewardRouteComponent() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-12 items-center border-b border-border px-4 text-[13px] text-ink-faint">
+          Loading Steward…
+        </div>
+      }
+    >
+      <LazyStewardPage />
+    </Suspense>
+  );
+}
+
+export interface StewardSearch {
+  session?: string;
+  new?: boolean;
+  prompt?: string;
 }
 
 /** `?task=<id>` opens the inspector beside any list; `edit=schedule` opens its schedule editor. */
@@ -96,6 +120,23 @@ const rulesRoute = createRoute({
   component: RulesRouteComponent,
 });
 
+const stewardRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/steward",
+  validateSearch: (search: Record<string, unknown>): StewardSearch => ({
+    session:
+      typeof search["session"] === "string" && search["session"].length > 0
+        ? search["session"]
+        : undefined,
+    new: search["new"] === true || search["new"] === "true" ? true : undefined,
+    prompt:
+      typeof search["prompt"] === "string" && search["prompt"].length > 0
+        ? search["prompt"]
+        : undefined,
+  }),
+  component: StewardRouteComponent,
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -110,6 +151,7 @@ const routeTree = rootRoute.addChildren([
   areaRoute,
   historyRoute,
   rulesRoute,
+  stewardRoute,
   settingsRoute,
 ]);
 

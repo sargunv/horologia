@@ -5,6 +5,7 @@ use chrono::{NaiveDate, Utc};
 use horologia_agent::{
     AgentAutonomy, BoxFuture, ListEventsArgs, ListTasksArgs, ProposalAction, ProposeAwayPeriodArgs,
     ProposeCreateTaskArgs, ProposeRuleArgs, ProposeUpdateTasksArgs, StewardBackend, TaskPatchItem,
+    parse_json_or_string, parse_optional_json_or_string,
 };
 use horologia_core::{
     Ownership, RuleMode, RuleScript, Schedule, SchedulePreviewRequest, SchedulePreviewResponse,
@@ -348,21 +349,18 @@ impl StewardBackend for AppState {
             let title = args.title.trim().to_string();
             validate_non_empty("title", &title).map_err(app_to_anyhow)?;
 
-            let schedule: Schedule = serde_json::from_value(args.schedule)
+            let schedule: Schedule = parse_json_or_string(args.schedule)
                 .map_err(|e| anyhow!("invalid schedule JSON: {e}"))?;
             validate_schedule(&schedule).map_err(app_to_anyhow)?;
 
-            let modifiers: TaskModifiers = match args.modifiers {
-                Some(v) => {
-                    serde_json::from_value(v).map_err(|e| anyhow!("invalid modifiers JSON: {e}"))?
-                }
-                None => TaskModifiers::default(),
-            };
+            let modifiers: TaskModifiers = parse_optional_json_or_string(args.modifiers)
+                .map_err(|e| anyhow!("invalid modifiers JSON: {e}"))?
+                .unwrap_or_default();
             validate_modifiers(&modifiers).map_err(app_to_anyhow)?;
 
             let ownership = match args.ownership {
+                None | Some(Value::Null) => Ownership::Unassigned,
                 Some(v) => resolve_ownership_json(self, v).await?,
-                None => Ownership::Unassigned,
             };
             validate_ownership(&ownership).map_err(app_to_anyhow)?;
 
@@ -488,30 +486,28 @@ impl StewardBackend for AppState {
                     None => None,
                 };
                 let ownership = match spec.ownership {
+                    None | Some(Value::Null) => None,
                     Some(v) => {
                         let own = resolve_ownership_json(self, v).await?;
                         validate_ownership(&own).map_err(app_to_anyhow)?;
                         changes.push("ownership updated".to_string());
                         Some(own)
                     }
-                    None => None,
                 };
-                let schedule = match spec.schedule {
-                    Some(v) => {
-                        let sched: Schedule = serde_json::from_value(v).map_err(|e| {
-                            anyhow!("invalid schedule JSON for `{}`: {e}", task.slug)
-                        })?;
+                let schedule = match parse_optional_json_or_string::<Schedule>(spec.schedule)
+                    .map_err(|e| anyhow!("invalid schedule JSON for `{}`: {e}", task.slug))?
+                {
+                    Some(sched) => {
                         validate_schedule(&sched).map_err(app_to_anyhow)?;
                         changes.push("schedule updated".to_string());
                         Some(sched)
                     }
                     None => None,
                 };
-                let modifiers = match spec.modifiers {
-                    Some(v) => {
-                        let mods: TaskModifiers = serde_json::from_value(v).map_err(|e| {
-                            anyhow!("invalid modifiers JSON for `{}`: {e}", task.slug)
-                        })?;
+                let modifiers = match parse_optional_json_or_string::<TaskModifiers>(spec.modifiers)
+                    .map_err(|e| anyhow!("invalid modifiers JSON for `{}`: {e}", task.slug))?
+                {
+                    Some(mods) => {
                         validate_modifiers(&mods).map_err(app_to_anyhow)?;
                         if let Some(season) = mods.season {
                             changes.push(format!(
@@ -1080,7 +1076,7 @@ async fn resolve_rule(state: &AppState, raw: &str) -> Result<RuleScript> {
 
 async fn resolve_ownership_json(state: &AppState, raw: Value) -> Result<Ownership> {
     let parsed: Ownership =
-        serde_json::from_value(raw).map_err(|e| anyhow!("invalid ownership JSON: {e}"))?;
+        parse_json_or_string(raw).map_err(|e| anyhow!("invalid ownership JSON: {e}"))?;
     let users = state.store.list_users().await?;
     let resolve_user = |token: &str| -> Result<String> {
         let needle = token.trim().to_lowercase();

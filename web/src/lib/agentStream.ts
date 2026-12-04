@@ -2,21 +2,45 @@ import { useEffect, useRef, useState } from "react";
 
 import type {
   ActiveAgentRun,
+  ActiveToolStatus,
   AgentMessage,
   AgentMessagePart,
   AgentProposal,
 } from "./api";
 
+export type LivePart =
+  | {
+      type: "reasoning";
+      text: string;
+      startedAt?: number;
+      endedAt?: number;
+    }
+  | { type: "text"; text: string }
+  | {
+      type: "tool_call";
+      id: string;
+      tool: string;
+      arguments: Record<string, unknown>;
+      status: ActiveToolStatus;
+      result?: string | null;
+    };
+
+export interface LiveRun {
+  sessionId: string;
+  startedAt: number;
+  parts: LivePart[];
+}
+
 export interface LiveRunState {
   running: boolean;
-  activeRun: ActiveAgentRun | null;
+  run: LiveRun | null;
   lastError: string | null;
   connected: boolean;
 }
 
 const INITIAL_LIVE_STATE: LiveRunState = {
   running: false,
-  activeRun: null,
+  run: null,
   lastError: null,
   connected: false,
 };
@@ -25,25 +49,144 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function parseTimestampMs(raw: string): number {
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : Date.now();
+}
+
+export function runFromActive(active: ActiveAgentRun): LiveRun {
+  const parts: LivePart[] =
+    active.parts.length > 0
+      ? active.parts.map((part) => {
+          if (part.type === "reasoning") {
+            return { type: "reasoning", text: part.text };
+          }
+          if (part.type === "tool_call") {
+            return {
+              type: "tool_call",
+              id: part.id,
+              tool: part.tool,
+              arguments: part.arguments,
+              status: part.status,
+              result: part.result ?? null,
+            };
+          }
+          return { type: "text", text: part.text };
+        })
+      : [
+          ...(active.thinking
+            ? [{ type: "reasoning" as const, text: active.thinking }]
+            : []),
+          ...active.toolCalls.map((tc) => ({
+            type: "tool_call" as const,
+            id: tc.id,
+            tool: tc.tool,
+            arguments: tc.arguments,
+            status: tc.status,
+            result: tc.result ?? null,
+          })),
+          ...(active.text
+            ? [{ type: "text" as const, text: active.text }]
+            : []),
+        ];
+  return {
+    sessionId: active.sessionId,
+    startedAt: parseTimestampMs(active.startedAt),
+    parts,
+  };
+}
+
+export function messageParts(message: AgentMessage): LivePart[] {
+  if (message.parts.length > 0) {
+    return message.parts.map((part: AgentMessagePart) => {
+      if (part.type === "reasoning") {
+        return { type: "reasoning", text: part.text };
+      }
+      if (part.type === "tool_call") {
+        return {
+          type: "tool_call",
+          id: part.id,
+          tool: part.tool,
+          arguments: part.arguments,
+          status: part.status,
+          result: part.result ?? null,
+        };
+      }
+      return { type: "text", text: part.text };
+    });
+  }
+  const out: LivePart[] = [];
+  if (message.thinking.trim() !== "") {
+    out.push({ type: "reasoning", text: message.thinking });
+  }
+  message.toolCalls.forEach((tc, idx) => {
+    out.push({
+      type: "tool_call",
+      id: `${message.id}-tc-${idx}`,
+      tool: tc.tool,
+      arguments: tc.arguments,
+      status: tc.ok ? "ok" : "error",
+      result: tc.result,
+    });
+  });
+  if (message.content.trim() !== "") {
+    out.push({ type: "text", text: message.content });
+  }
+  return out;
+}
+
+export type RunPhase =
+  | "starting"
+  | "thinking"
+  | "tools"
+  | "writing"
+  | "between";
+
+export function runPhase(run: LiveRun | null): RunPhase {
+  if (run === null || run.parts.length === 0) return "starting";
+  const last = run.parts[run.parts.length - 1];
+  if (!last) return "starting";
+  if (last.type === "reasoning") {
+    return last.endedAt === undefined ? "thinking" : "between";
+  }
+  if (last.type === "tool_call") {
+    return last.status === "running" ? "tools" : "between";
+  }
+  return "writing";
+}
+
+function closeOpenReasoning(parts: LivePart[], now: number): LivePart[] {
+  const last = parts[parts.length - 1];
+  if (last && last.type === "reasoning" && last.endedAt === undefined) {
+    const next = [...parts];
+    next[next.length - 1] = { ...last, endedAt: now };
+    return next;
+  }
+  return parts;
+}
+
 function appendReasoningPart(
-  parts: AgentMessagePart[],
+  parts: LivePart[],
   delta: string,
-): AgentMessagePart[] {
+  now: number,
+): LivePart[] {
   const next = [...parts];
   const last = next[next.length - 1];
-  if (last && last.type === "reasoning") {
-    next[next.length - 1] = { type: "reasoning", text: last.text + delta };
+  if (last && last.type === "reasoning" && last.endedAt === undefined) {
+    next[next.length - 1] = { ...last, text: last.text + delta };
   } else {
-    next.push({ type: "reasoning", text: delta });
+    next.push({ type: "reasoning", text: delta, startedAt: now });
   }
   return next;
 }
 
 function appendTextPart(
-  parts: AgentMessagePart[],
+  parts: LivePart[],
   delta: string,
-): AgentMessagePart[] {
-  const next = [...parts];
+  now: number,
+): LivePart[] {
+  const closed = closeOpenReasoning(parts, now);
+  const next = [...closed];
   const last = next[next.length - 1];
   if (last && last.type === "text") {
     next[next.length - 1] = { type: "text", text: last.text + delta };
@@ -129,12 +272,13 @@ export function useAgentSessionStream(
         return;
       }
       if (!isRecord(parsed) || typeof parsed["type"] !== "string") return;
+      const now = Date.now();
 
       switch (parsed["type"]) {
         case "snapshot": {
           const running = Boolean(parsed["running"]);
-          const activeRun = isActiveAgentRun(parsed["activeRun"])
-            ? parsed["activeRun"]
+          const active = isActiveAgentRun(parsed["activeRun"])
+            ? runFromActive(parsed["activeRun"])
             : null;
           const lastError =
             typeof parsed["lastError"] === "string"
@@ -144,7 +288,7 @@ export function useAgentSessionStream(
             ...prev,
             connected: true,
             running,
-            activeRun,
+            run: active,
             lastError,
           }));
           break;
@@ -152,18 +296,15 @@ export function useAgentSessionStream(
         case "run_started": {
           const startedAt =
             typeof parsed["startedAt"] === "string"
-              ? parsed["startedAt"]
-              : new Date().toISOString();
+              ? parseTimestampMs(parsed["startedAt"])
+              : now;
           setState((prev) => ({
             ...prev,
             running: true,
             lastError: null,
-            activeRun: {
+            run: {
               sessionId,
               startedAt,
-              thinking: "",
-              text: "",
-              toolCalls: [],
               parts: [],
             },
           }));
@@ -174,13 +315,17 @@ export function useAgentSessionStream(
             typeof parsed["text"] === "string" ? parsed["text"] : "";
           if (!delta) break;
           setState((prev) => {
-            if (!prev.activeRun) return prev;
+            const base = prev.run ?? {
+              sessionId,
+              startedAt: now,
+              parts: [],
+            };
             return {
               ...prev,
-              activeRun: {
-                ...prev.activeRun,
-                thinking: prev.activeRun.thinking + delta,
-                parts: appendReasoningPart(prev.activeRun.parts, delta),
+              running: true,
+              run: {
+                ...base,
+                parts: appendReasoningPart(base.parts, delta, now),
               },
             };
           });
@@ -191,13 +336,17 @@ export function useAgentSessionStream(
             typeof parsed["text"] === "string" ? parsed["text"] : "";
           if (!delta) break;
           setState((prev) => {
-            if (!prev.activeRun) return prev;
+            const base = prev.run ?? {
+              sessionId,
+              startedAt: now,
+              parts: [],
+            };
             return {
               ...prev,
-              activeRun: {
-                ...prev.activeRun,
-                text: prev.activeRun.text + delta,
-                parts: appendTextPart(prev.activeRun.parts, delta),
+              running: true,
+              run: {
+                ...base,
+                parts: appendTextPart(base.parts, delta, now),
               },
             };
           });
@@ -208,17 +357,19 @@ export function useAgentSessionStream(
           const tool = typeof parsed["tool"] === "string" ? parsed["tool"] : "";
           const args = isRecord(parsed["arguments"]) ? parsed["arguments"] : {};
           setState((prev) => {
-            if (!prev.activeRun) return prev;
+            const base = prev.run ?? {
+              sessionId,
+              startedAt: now,
+              parts: [],
+            };
+            const closed = closeOpenReasoning(base.parts, now);
             return {
               ...prev,
-              activeRun: {
-                ...prev.activeRun,
-                toolCalls: [
-                  ...prev.activeRun.toolCalls,
-                  { id, tool, arguments: args, status: "running" },
-                ],
+              running: true,
+              run: {
+                ...base,
                 parts: [
-                  ...prev.activeRun.parts,
+                  ...closed,
                   {
                     type: "tool_call",
                     id,
@@ -238,35 +389,18 @@ export function useAgentSessionStream(
           const ok = Boolean(parsed["ok"]);
           const result =
             typeof parsed["result"] === "string" ? parsed["result"] : "";
-          const status = ok ? "ok" : "error";
+          const status: ActiveToolStatus = ok ? "ok" : "error";
           setState((prev) => {
-            if (!prev.activeRun) return prev;
-            let matchedCall = false;
-            const toolCalls = prev.activeRun.toolCalls.map((tc) => {
-              if (tc.id === id) {
-                matchedCall = true;
-                return { ...tc, status, result } as const;
+            if (!prev.run) return prev;
+            let matched = false;
+            const parts = prev.run.parts.map((part) => {
+              if (part.type === "tool_call" && part.id === id) {
+                matched = true;
+                return { ...part, status, result };
               }
-              return tc;
+              return part;
             });
-            if (!matchedCall) {
-              toolCalls.push({
-                id,
-                tool,
-                arguments: {},
-                status,
-                result,
-              });
-            }
-            let matchedPart = false;
-            const parts = prev.activeRun.parts.map((p) => {
-              if (p.type === "tool_call" && p.id === id) {
-                matchedPart = true;
-                return { ...p, status, result } as const;
-              }
-              return p;
-            });
-            if (!matchedPart) {
+            if (!matched) {
               parts.push({
                 type: "tool_call",
                 id,
@@ -278,11 +412,7 @@ export function useAgentSessionStream(
             }
             return {
               ...prev,
-              activeRun: {
-                ...prev.activeRun,
-                toolCalls,
-                parts,
-              },
+              run: { ...prev.run, parts },
             };
           });
           break;
@@ -297,7 +427,7 @@ export function useAgentSessionStream(
           setState((prev) => ({
             ...prev,
             running: false,
-            activeRun: null,
+            run: null,
             lastError: null,
           }));
           if (isAgentMessage(parsed["message"])) {
@@ -314,7 +444,7 @@ export function useAgentSessionStream(
           setState((prev) => ({
             ...prev,
             running: false,
-            activeRun: null,
+            run: null,
             lastError: error,
           }));
           cbRef.current.onRunEnded?.();
@@ -324,7 +454,7 @@ export function useAgentSessionStream(
           setState((prev) => ({
             ...prev,
             running: false,
-            activeRun: null,
+            run: null,
           }));
           cbRef.current.onRunEnded?.();
           break;
