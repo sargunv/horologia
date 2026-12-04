@@ -48,5 +48,20 @@ HOROLOGIA_KEYSTORE="$d/release.keystore" fnox exec --only 'HOROLOGIA_*' -- bash 
 echo "$PWD/mobile/android/app/build/outputs/apk/release/app-release.apk"
 '''
 
+[tasks."release:ios"]
+description = "Archive, sign, and upload Horologia iOS (with WidgetKit extension) to App Store Connect for TestFlight"
+usage = '''
+flag "--dry-run" help="Archive and export a signed .ipa locally without uploading"
+flag "--version <ver>" help="Override marketing version (MAJOR.MINOR.PATCH)"
+flag "--build-number <num>" help="Override numeric CFBundleVersion"
+'''
+run = '''
+args=()
+[ "${usage_dry_run:-false}" = true ] && args+=(--dry-run)
+[ -n "${usage_version:-}" ] && args+=(--version "$usage_version")
+[ -n "${usage_build_number:-}" ] && args+=(--build-number "$usage_build_number")
+python3 scripts/release-ios.py "${args[@]}"
+'''
+
 [hooks]
 postinstall = ["hk install --mise"]

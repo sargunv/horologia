@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Archive, sign, and upload an iOS build of Horologia to App Store Connect (TestFlight).
+
+Modeled on sargunv/stringline's release script: uses App Store Connect API key
+authentication (`-allowProvisioningUpdates`) with automatic signing so both the
+main app (`dev.sargunv.horologia`) and WidgetKit extension
+(`dev.sargunv.horologia.widgets`) share the App Group and version metadata.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MOBILE = ROOT / "mobile"
+
+
+def run(
+    cmd: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None
+) -> None:
+    printable = " ".join(cmd)
+    print(f"+ {printable}", flush=True)
+    subprocess.run(cmd, cwd=cwd, env=env, check=True)
+
+
+def capture(cmd: list[str], *, cwd: Path = ROOT) -> str:
+    return subprocess.check_output(cmd, cwd=cwd, text=True).strip()
+
+
+def fnox_get(name: str) -> str:
+    value = capture(["fnox", "get", name], cwd=ROOT)
+    if not value:
+        raise SystemExit(f"fnox secret {name} is empty")
+    return value
+
+
+def resolve_version(explicit: str | None) -> str:
+    if explicit:
+        version = explicit.removeprefix("ios-v").removeprefix("v")
+    else:
+        try:
+            tag = capture(
+                [
+                    "git",
+                    "describe",
+                    "--tags",
+                    "--exact-match",
+                    "--match",
+                    "ios-v*",
+                ],
+                cwd=ROOT,
+            )
+            version = tag.removeprefix("ios-v")
+        except subprocess.CalledProcessError:
+            app_json = json.loads((MOBILE / "app.json").read_text())
+            version = app_json["expo"]["version"]
+
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise SystemExit(
+            f"iOS marketing version must be MAJOR.MINOR.PATCH (got {version!r})"
+        )
+    return version
+
+
+def resolve_build_number(explicit: str | None) -> str:
+    if explicit:
+        if not explicit.isdigit():
+            raise SystemExit(f"Build number must be digits (got {explicit!r})")
+        return explicit
+    return capture(["git", "rev-list", "--count", "HEAD"], cwd=ROOT)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Archive, sign, and upload Horologia iOS to TestFlight"
+    )
+    parser.add_argument(
+        "--version",
+        help="Marketing version (MAJOR.MINOR.PATCH); defaults to ios-v* tag or mobile/app.json",
+    )
+    parser.add_argument(
+        "--build-number",
+        help="Numeric CFBundleVersion; defaults to git commit count",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Archive and export a signed .ipa locally without uploading to App Store Connect",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help="Directory for the .xcarchive and exported .ipa (defaults to a temp dir)",
+    )
+    args = parser.parse_args()
+
+    if os.uname().sysname != "Darwin":
+        raise SystemExit("release:ios must run on macOS with Xcode installed")
+
+    version = resolve_version(args.version)
+    build_number = resolve_build_number(args.build_number)
+    team_id = fnox_get("APPLE_TEAM_ID")
+    key_id = fnox_get("ASC_API_KEY_ID")
+    issuer_id = fnox_get("ASC_API_ISSUER_ID")
+    api_key = fnox_get("ASC_API_KEY")
+
+    print(
+        f"Preparing Horologia iOS {version} ({build_number}) [dry_run={args.dry_run}]"
+    )
+
+    # Keep generated OpenAPI client up to date before Metro bundles release JS.
+    run(["mise", "run", "api-gen"], cwd=ROOT)
+
+    build_env = os.environ.copy()
+    build_env.update(
+        {
+            "HOROLOGIA_VERSION_NAME": version,
+            "HOROLOGIA_BUILD_NUMBER": build_number,
+            "HOROLOGIA_APPLE_TEAM_ID": team_id,
+            "EXPO_NO_GIT_STATUS": "1",
+        }
+    )
+
+    run(
+        ["pnpm", "exec", "expo", "prebuild", "--platform", "ios", "--clean"],
+        cwd=MOBILE,
+        env=build_env,
+    )
+
+    with tempfile.TemporaryDirectory(
+        prefix="horologia-ios-secrets."
+    ) as secret_dir:
+        secret_path = Path(secret_dir)
+        os.chmod(secret_path, 0o700)
+        key_file = secret_path / f"AuthKey_{key_id}.p8"
+        key_file.write_text(
+            api_key if api_key.endswith("\n") else api_key + "\n"
+        )
+        os.chmod(key_file, 0o600)
+
+        out_dir = (
+            args.output_dir.resolve()
+            if args.output_dir
+            else Path(tempfile.mkdtemp(prefix="horologia-ios-release."))
+        )
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        archive_path = out_dir / f"Horologia-{version}-{build_number}.xcarchive"
+        if archive_path.exists():
+            shutil.rmtree(archive_path)
+
+        auth_flags = [
+            "-allowProvisioningUpdates",
+            "-authenticationKeyPath",
+            str(key_file),
+            "-authenticationKeyID",
+            key_id,
+            "-authenticationKeyIssuerID",
+            issuer_id,
+        ]
+
+        run(
+            [
+                "xcodebuild",
+                "archive",
+                "-workspace",
+                str(MOBILE / "ios" / "Horologia.xcworkspace"),
+                "-scheme",
+                "Horologia",
+                "-configuration",
+                "Release",
+                "-destination",
+                "generic/platform=iOS",
+                "-archivePath",
+                str(archive_path),
+                *auth_flags,
+                f"DEVELOPMENT_TEAM={team_id}",
+                "CODE_SIGN_STYLE=Automatic",
+            ],
+            cwd=MOBILE / "ios",
+            env=build_env,
+        )
+
+        export_options_path = secret_path / "ExportOptions.plist"
+        export_options_path.write_bytes(
+            plistlib.dumps(
+                {
+                    "method": "app-store-connect",
+                    "destination": "export" if args.dry_run else "upload",
+                    "teamID": team_id,
+                    "signingStyle": "automatic",
+                    "manageAppVersionAndBuildNumber": False,
+                    "uploadSymbols": True,
+                }
+            )
+        )
+
+        export_path = out_dir / f"Horologia-{version}-{build_number}-ipa"
+        if export_path.exists():
+            shutil.rmtree(export_path)
+
+        run(
+            [
+                "xcodebuild",
+                "-exportArchive",
+                "-archivePath",
+                str(archive_path),
+                "-exportOptionsPlist",
+                str(export_options_path),
+                "-exportPath",
+                str(export_path),
+                *auth_flags,
+            ],
+            cwd=MOBILE / "ios",
+            env=build_env,
+        )
+
+        if args.dry_run:
+            print(
+                f"Dry run complete: archived & exported signed IPA to {export_path}"
+            )
+        else:
+            print(
+                f"Uploaded Horologia {version} ({build_number}) to App Store Connect; "
+                "TestFlight will notify internal testers once processing finishes."
+            )
+
+
+if __name__ == "__main__":
+    main()
