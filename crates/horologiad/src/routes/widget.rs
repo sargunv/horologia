@@ -1,0 +1,148 @@
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::{Query, State};
+use chrono::Utc;
+use horologia_core::{
+    TaskEvent, TaskStatusBucket, TaskWithProjection, WidgetScope, WidgetSummary, WidgetTaskItem,
+    project_task, sort_projected_tasks,
+};
+use serde::Deserialize;
+
+use crate::auth::AuthUser;
+use crate::error::AppResult;
+use crate::state::AppState;
+
+const DEFAULT_WIDGET_LIMIT: usize = 6;
+const MAX_WIDGET_LIMIT: usize = 50;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetQuery {
+    #[serde(default)]
+    pub scope: Option<WidgetScope>,
+    #[serde(default)]
+    pub area_id: Option<String>,
+    #[serde(default)]
+    pub limit: Option<i32>,
+}
+
+/// Returns a compact, pre-ranked Home Screen widget summary.
+///
+/// Scope semantics:
+/// - `mine`: tasks whose effective assignee is the authenticated user OR unassigned (shared pool).
+/// - `household` (default when omitted): all non-archived household tasks.
+pub async fn summary(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(query): Query<WidgetQuery>,
+) -> AppResult<Json<WidgetSummary>> {
+    let (_, tz) = state.household_with_tz().await?;
+    let scope = query.scope.unwrap_or(WidgetScope::Household);
+    let limit = query
+        .limit
+        .map(|l| (l.max(1) as usize).min(MAX_WIDGET_LIMIT))
+        .unwrap_or(DEFAULT_WIDGET_LIMIT);
+
+    let tasks = state.store.list_tasks(false).await?;
+    let events = state.store.list_all_active_events().await?;
+    let away = state.store.list_away_periods().await?;
+    let areas = state.store.list_areas().await?;
+    let users = state.store.list_users().await?;
+    let now = Utc::now();
+
+    let area_names: HashMap<String, String> = areas.into_iter().map(|a| (a.id, a.name)).collect();
+    let user_names: HashMap<String, String> =
+        users.into_iter().map(|u| (u.id, u.display_name)).collect();
+
+    let mut events_by_task: HashMap<String, Vec<TaskEvent>> = HashMap::new();
+    for ev in events {
+        events_by_task
+            .entry(ev.task_id.clone())
+            .or_default()
+            .push(ev);
+    }
+
+    let mut projected: Vec<TaskWithProjection> = tasks
+        .into_iter()
+        .filter_map(|task| {
+            if let Some(ref area_id) = query.area_id
+                && task.area_id.as_deref() != Some(area_id.as_str())
+            {
+                return None;
+            }
+
+            let task_events = events_by_task
+                .get(&task.id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let projection = project_task(&task, task_events, &away, now, tz);
+
+            if scope == WidgetScope::Mine {
+                let matches_mine = match projection.effective_assignee_id.as_deref() {
+                    Some(uid) => uid == user.id,
+                    None => true, // Shared unassigned pool
+                };
+                if !matches_mine {
+                    return None;
+                }
+            }
+
+            Some(TaskWithProjection { task, projection })
+        })
+        .collect();
+
+    let overdue_count = projected
+        .iter()
+        .filter(|t| t.projection.bucket == TaskStatusBucket::Overdue)
+        .count() as i32;
+    let due_today_count = projected
+        .iter()
+        .filter(|t| t.projection.bucket == TaskStatusBucket::DueToday)
+        .count() as i32;
+
+    sort_projected_tasks(&mut projected);
+
+    let items: Vec<WidgetTaskItem> = projected
+        .into_iter()
+        .filter(|t| {
+            matches!(
+                t.projection.bucket,
+                TaskStatusBucket::Overdue
+                    | TaskStatusBucket::DueToday
+                    | TaskStatusBucket::Upcoming
+                    | TaskStatusBucket::Fresh
+            )
+        })
+        .take(limit)
+        .map(|t| {
+            let area_name = t
+                .task
+                .area_id
+                .as_deref()
+                .and_then(|aid| area_names.get(aid).cloned());
+            let assignee_name = t
+                .projection
+                .effective_assignee_id
+                .as_deref()
+                .and_then(|uid| user_names.get(uid).cloned());
+            WidgetTaskItem {
+                id: t.task.id,
+                title: t.task.title,
+                area_name,
+                bucket: t.projection.bucket,
+                dueness: t.projection.dueness,
+                next_due_date: t.projection.next_due_date,
+                assignee_name,
+                reason: t.projection.reason,
+            }
+        })
+        .collect();
+
+    Ok(Json(WidgetSummary {
+        generated_at: now,
+        overdue_count,
+        due_today_count,
+        items,
+    }))
+}

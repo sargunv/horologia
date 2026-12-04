@@ -1,0 +1,107 @@
+use std::path::PathBuf;
+
+use clap::Parser;
+
+use crate::oidc::OidcConfig;
+
+/// CLI arguments and environment configuration for `horologiad`.
+#[derive(Debug, Clone, Parser)]
+#[command(
+    name = "horologiad",
+    version,
+    about = "Horologia household task and automation server"
+)]
+pub struct Config {
+    /// Socket address to listen on (e.g. 0.0.0.0:8080)
+    #[arg(long, env = "HOROLOGIA_ADDR", default_value = "127.0.0.1:8080")]
+    pub addr: String,
+
+    /// Path to SQLite database file or `sqlite:` connection URL
+    #[arg(long, env = "HOROLOGIA_DB", default_value = "horologia.db")]
+    pub db: String,
+
+    /// Optional directory containing built static web SPA assets
+    #[arg(long, env = "HOROLOGIA_WEB_DIR")]
+    pub web_dir: Option<PathBuf>,
+
+    /// Optional OIDC issuer URL (e.g. https://auth.example.com)
+    #[arg(long, env = "HOROLOGIA_OIDC_ISSUER")]
+    pub oidc_issuer: Option<String>,
+
+    /// Optional OIDC client ID
+    #[arg(long, env = "HOROLOGIA_OIDC_CLIENT_ID")]
+    pub oidc_client_id: Option<String>,
+
+    /// Optional OIDC client secret
+    #[arg(long, env = "HOROLOGIA_OIDC_CLIENT_SECRET")]
+    pub oidc_client_secret: Option<String>,
+
+    /// Optional OIDC callback redirect URL (e.g. https://horologia.example.com/api/v1/auth/oidc/callback)
+    #[arg(long, env = "HOROLOGIA_OIDC_REDIRECT_URL")]
+    pub oidc_redirect_url: Option<String>,
+}
+
+impl Config {
+    /// Normalizes `--db` into a valid `sqlx` SQLite connection URL.
+    pub fn db_url(&self) -> String {
+        normalize_db_url(&self.db)
+    }
+
+    /// Builds an [`OidcConfig`] when all required OIDC parameters are present and non-empty.
+    pub fn oidc_config(&self) -> Option<OidcConfig> {
+        let issuer_url = non_empty(self.oidc_issuer.as_deref())?;
+        let client_id = non_empty(self.oidc_client_id.as_deref())?;
+        let redirect_url = non_empty(self.oidc_redirect_url.as_deref())?;
+        let client_secret = non_empty(self.oidc_client_secret.as_deref());
+
+        Some(OidcConfig {
+            issuer_url,
+            client_id,
+            client_secret,
+            redirect_url,
+        })
+    }
+}
+
+fn non_empty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+/// Converts a plain file path or `:memory:` into a `sqlite:` connection URL, leaving
+/// existing `sqlite:` URLs untouched.
+pub fn normalize_db_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed == ":memory:" {
+        return "sqlite::memory:".to_string();
+    }
+    if trimmed.starts_with("sqlite:") {
+        return trimmed.to_string();
+    }
+    format!("sqlite://{trimmed}?mode=rwc")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_sqlite_urls_and_paths() {
+        assert_eq!(
+            normalize_db_url("horologia.db"),
+            "sqlite://horologia.db?mode=rwc"
+        );
+        assert_eq!(
+            normalize_db_url("/var/lib/horologia/horologia.db"),
+            "sqlite:///var/lib/horologia/horologia.db?mode=rwc"
+        );
+        assert_eq!(
+            normalize_db_url("sqlite://custom.db?mode=rwc"),
+            "sqlite://custom.db?mode=rwc"
+        );
+        assert_eq!(normalize_db_url(":memory:"), "sqlite::memory:");
+        assert_eq!(normalize_db_url("sqlite::memory:"), "sqlite::memory:");
+    }
+}

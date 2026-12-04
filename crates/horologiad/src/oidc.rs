@@ -1,0 +1,283 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+
+use chrono::{DateTime, Duration, Utc};
+use openidconnect::core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata};
+use openidconnect::{
+    AccessTokenHash, AsyncHttpClient, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
+    HttpRequest, HttpResponse, IssuerUrl, Nonce, OAuth2TokenResponse, PkceCodeChallenge,
+    PkceCodeVerifier, RedirectUrl, Scope, TokenResponse,
+};
+use thiserror::Error;
+use tokio::sync::{Mutex, OnceCell};
+
+use crate::error::{AppError, AppResult};
+
+const OIDC_STATE_TTL_MINUTES: i64 = 10;
+
+#[derive(Debug, Clone)]
+pub struct OidcConfig {
+    pub issuer_url: String,
+    pub client_id: String,
+    pub client_secret: Option<String>,
+    pub redirect_url: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct OidcIdentity {
+    pub subject: String,
+    pub preferred_username: Option<String>,
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Error)]
+pub enum OidcHttpError {
+    #[error("HTTP request failed: {0}")]
+    Reqwest(#[from] reqwest::Error),
+    #[error("invalid HTTP primitive: {0}")]
+    InvalidHttp(String),
+}
+
+/// Async HTTP adapter around `reqwest::Client` (with redirects disabled for SSRF safety).
+#[derive(Debug, Clone)]
+pub struct OidcHttpClient {
+    client: reqwest::Client,
+}
+
+impl OidcHttpClient {
+    pub fn new() -> Result<Self, reqwest::Error> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self { client })
+    }
+}
+
+impl<'c> AsyncHttpClient<'c> for OidcHttpClient {
+    type Error = OidcHttpError;
+    type Future = Pin<Box<dyn Future<Output = Result<HttpResponse, Self::Error>> + Send + 'c>>;
+
+    fn call(&'c self, request: HttpRequest) -> Self::Future {
+        let client = self.client.clone();
+        Box::pin(async move {
+            let method = reqwest::Method::from_bytes(request.method().as_str().as_bytes())
+                .map_err(|e| OidcHttpError::InvalidHttp(e.to_string()))?;
+            let url = request.uri().to_string();
+
+            let mut req_builder = client.request(method, &url);
+            for (name, value) in request.headers() {
+                req_builder = req_builder.header(name.as_str(), value.as_bytes());
+            }
+            let resp = req_builder.body(request.into_body()).send().await?;
+
+            let status = openidconnect::http::StatusCode::from_u16(resp.status().as_u16())
+                .map_err(|e| OidcHttpError::InvalidHttp(e.to_string()))?;
+            let mut builder = openidconnect::http::Response::builder().status(status);
+            for (name, value) in resp.headers() {
+                builder = builder.header(name.as_str(), value.as_bytes());
+            }
+            let body = resp.bytes().await?.to_vec();
+            builder
+                .body(body)
+                .map_err(|e| OidcHttpError::InvalidHttp(e.to_string()))
+        })
+    }
+}
+
+struct PendingOidcState {
+    pkce_verifier: PkceCodeVerifier,
+    nonce: Nonce,
+    expires_at: DateTime<Utc>,
+}
+
+/// Manages OIDC discovery, PKCE authorization requests, and callback verification.
+pub struct OidcService {
+    config: OidcConfig,
+    http: OidcHttpClient,
+    metadata: OnceCell<CoreProviderMetadata>,
+    pending: Mutex<HashMap<String, PendingOidcState>>,
+}
+
+impl OidcService {
+    pub fn new(config: OidcConfig) -> AppResult<Self> {
+        // Validate URLs eagerly so misconfiguration fails cleanly.
+        IssuerUrl::new(config.issuer_url.clone()).map_err(|e| {
+            AppError::internal(format!(
+                "Invalid OIDC issuer URL `{}`: {e}",
+                config.issuer_url
+            ))
+        })?;
+        RedirectUrl::new(config.redirect_url.clone()).map_err(|e| {
+            AppError::internal(format!(
+                "Invalid OIDC redirect URL `{}`: {e}",
+                config.redirect_url
+            ))
+        })?;
+
+        let http = OidcHttpClient::new().map_err(|e| {
+            AppError::internal(format!("Failed to initialize OIDC HTTP client: {e}"))
+        })?;
+
+        Ok(Self {
+            config,
+            http,
+            metadata: OnceCell::new(),
+            pending: Mutex::new(HashMap::new()),
+        })
+    }
+
+    async fn provider_metadata(&self) -> AppResult<&CoreProviderMetadata> {
+        self.metadata
+            .get_or_try_init(|| async {
+                let issuer = IssuerUrl::new(self.config.issuer_url.clone())
+                    .map_err(|e| AppError::internal(format!("Invalid OIDC issuer URL: {e}")))?;
+                CoreProviderMetadata::discover_async(issuer, &self.http)
+                    .await
+                    .map_err(|e| AppError::internal(format!("OIDC discovery failed: {e}")))
+            })
+            .await
+    }
+
+    /// Starts an Authorization Code + PKCE login flow and returns the IdP authorization URL.
+    pub async fn begin_login(&self) -> AppResult<String> {
+        let metadata = self.provider_metadata().await?.clone();
+        let redirect_url = RedirectUrl::new(self.config.redirect_url.clone())
+            .map_err(|e| AppError::internal(format!("Invalid OIDC redirect URL: {e}")))?;
+
+        let client = CoreClient::from_provider_metadata(
+            metadata,
+            ClientId::new(self.config.client_id.clone()),
+            self.config.client_secret.clone().map(ClientSecret::new),
+        )
+        .set_redirect_uri(redirect_url);
+
+        let (pkce_challenge, pkce_verifier) = PkceCodeChallenge::new_random_sha256();
+        let (auth_url, csrf_token, nonce) = client
+            .authorize_url(
+                CoreAuthenticationFlow::AuthorizationCode,
+                CsrfToken::new_random,
+                Nonce::new_random,
+            )
+            .add_scope(Scope::new("profile".to_string()))
+            .add_scope(Scope::new("email".to_string()))
+            .set_pkce_challenge(pkce_challenge)
+            .url();
+
+        let now = Utc::now();
+        let mut pending = self.pending.lock().await;
+        pending.retain(|_, v| v.expires_at > now);
+        pending.insert(
+            csrf_token.secret().to_string(),
+            PendingOidcState {
+                pkce_verifier,
+                nonce,
+                expires_at: now + Duration::minutes(OIDC_STATE_TTL_MINUTES),
+            },
+        );
+
+        Ok(auth_url.to_string())
+    }
+
+    /// Completes the OIDC callback by validating CSRF state, exchanging the code with PKCE,
+    /// and verifying the returned ID token.
+    pub async fn finish_callback(&self, code: &str, state: &str) -> AppResult<OidcIdentity> {
+        let pending_entry = {
+            let now = Utc::now();
+            let mut pending = self.pending.lock().await;
+            pending.retain(|_, v| v.expires_at > now);
+            pending.remove(state)
+        };
+
+        let Some(entry) = pending_entry else {
+            return Err(AppError::bad_request(
+                "invalid_oidc_state",
+                "Invalid or expired OIDC state parameter",
+            ));
+        };
+
+        let metadata = self.provider_metadata().await?.clone();
+        let redirect_url = RedirectUrl::new(self.config.redirect_url.clone())
+            .map_err(|e| AppError::internal(format!("Invalid OIDC redirect URL: {e}")))?;
+
+        let client = CoreClient::from_provider_metadata(
+            metadata,
+            ClientId::new(self.config.client_id.clone()),
+            self.config.client_secret.clone().map(ClientSecret::new),
+        )
+        .set_redirect_uri(redirect_url);
+
+        let token_response = client
+            .exchange_code(AuthorizationCode::new(code.to_string()))
+            .map_err(|e| AppError::internal(format!("OIDC token endpoint unavailable: {e}")))?
+            .set_pkce_verifier(entry.pkce_verifier)
+            .request_async(&self.http)
+            .await
+            .map_err(|e| {
+                AppError::bad_request(
+                    "oidc_exchange_failed",
+                    format!("Token exchange failed: {e}"),
+                )
+            })?;
+
+        let id_token = token_response.id_token().ok_or_else(|| {
+            AppError::bad_request(
+                "oidc_missing_id_token",
+                "OIDC provider did not return an ID token",
+            )
+        })?;
+
+        let verifier = client.id_token_verifier();
+        let claims = id_token.claims(&verifier, &entry.nonce).map_err(|e| {
+            AppError::bad_request(
+                "oidc_invalid_token",
+                format!("ID token verification failed: {e}"),
+            )
+        })?;
+
+        if let Some(expected_hash) = claims.access_token_hash() {
+            let alg = id_token.signing_alg().map_err(|e| {
+                AppError::bad_request("oidc_invalid_token", format!("Invalid signing alg: {e}"))
+            })?;
+            let key = id_token.signing_key(&verifier).map_err(|e| {
+                AppError::bad_request("oidc_invalid_token", format!("Invalid signing key: {e}"))
+            })?;
+            let actual_hash = AccessTokenHash::from_token(token_response.access_token(), alg, key)
+                .map_err(|e| {
+                    AppError::bad_request(
+                        "oidc_invalid_token",
+                        format!("Access token hash error: {e}"),
+                    )
+                })?;
+            if actual_hash != *expected_hash {
+                return Err(AppError::bad_request(
+                    "oidc_invalid_token",
+                    "OIDC access token hash mismatch",
+                ));
+            }
+        }
+
+        let subject = claims.subject().as_str().to_string();
+        let preferred_username = claims
+            .preferred_username()
+            .map(|u| u.as_str().to_string())
+            .or_else(|| {
+                claims
+                    .email()
+                    .and_then(|e| e.as_str().split('@').next())
+                    .map(ToOwned::to_owned)
+            });
+        let display_name = claims
+            .name()
+            .and_then(|n| n.get(None))
+            .map(|n| n.as_str().to_string())
+            .or_else(|| preferred_username.clone())
+            .or_else(|| claims.email().map(|e| e.as_str().to_string()));
+
+        Ok(OidcIdentity {
+            subject,
+            preferred_username,
+            display_name,
+        })
+    }
+}
