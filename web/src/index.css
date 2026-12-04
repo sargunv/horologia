@@ -1,1 +1,207 @@
+@import "@fontsource/fraunces/400.css";
+@import "@fontsource/fraunces/500.css";
+@import "@fontsource/fraunces/600.css";
+@import "@fontsource/plus-jakarta-sans/400.css";
+@import "@fontsource/plus-jakarta-sans/500.css";
+@import "@fontsource/plus-jakarta-sans/600.css";
+@import "@fontsource/plus-jakarta-sans/700.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
 @import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #faf8f4;
+  --bg-rail: #f4f0e8;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f2eee6;
+  --bg-hover: #ebe5da;
+  --border: #e3dcd0;
+  --border-strong: #cfc5b5;
+  --ink: #23201c;
+  --ink-muted: #5e564d;
+  --ink-faint: #8a8075;
+
+  --accent: #2d5a47;
+  --accent-hover: #234738;
+  --accent-soft: #e7f0eb;
+  --accent-ink: #faf8f4;
+
+  --sage: #4c7c60;
+  --sage-soft: #eaf3ed;
+  --ochre: #b57b24;
+  --ochre-soft: #fbf2e1;
+  --terracotta: #b84a32;
+  --terracotta-soft: #faeae5;
+  --stone: #7b746b;
+  --stone-soft: #efebe4;
+
+  --ring: #2d5a47;
+  --shadow-sm: 0 1px 2px rgba(35, 32, 28, 0.05);
+  --shadow-md:
+    0 8px 24px -6px rgba(35, 32, 28, 0.1), 0 2px 6px -2px rgba(35, 32, 28, 0.05);
+  --shadow-lg:
+    0 22px 48px -12px rgba(35, 32, 28, 0.18),
+    0 4px 14px -4px rgba(35, 32, 28, 0.08);
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-canvas: #171513;
+  --bg-rail: #1c1916;
+  --bg-surface: #221f1c;
+  --bg-subtle: #2b2723;
+  --bg-hover: #332e29;
+  --border: #35302a;
+  --border-strong: #4a433b;
+  --ink: #f2ece4;
+  --ink-muted: #b6aa9c;
+  --ink-faint: #847a6e;
+
+  --accent: #6ea88c;
+  --accent-hover: #81b89d;
+  --accent-soft: #1f3329;
+  --accent-ink: #121d17;
+
+  --sage: #73ad88;
+  --sage-soft: #1e3026;
+  --ochre: #dda54f;
+  --ochre-soft: #332919;
+  --terracotta: #df745b;
+  --terracotta-soft: #3a211b;
+  --stone: #9e958a;
+  --stone-soft: #2c2824;
+
+  --ring: #6ea88c;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md:
+    0 10px 28px -6px rgba(0, 0, 0, 0.45), 0 2px 8px -2px rgba(0, 0, 0, 0.3);
+  --shadow-lg:
+    0 24px 54px -12px rgba(0, 0, 0, 0.65), 0 6px 18px -4px rgba(0, 0, 0, 0.4);
+}
+
+@theme inline {
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans:
+    "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-rail: var(--bg-rail);
+  --color-surface: var(--bg-surface);
+  --color-subtle: var(--bg-subtle);
+  --color-hover: var(--bg-hover);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-faint: var(--ink-faint);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink);
+
+  --color-sage: var(--sage);
+  --color-sage-soft: var(--sage-soft);
+  --color-ochre: var(--ochre);
+  --color-ochre-soft: var(--ochre-soft);
+  --color-terracotta: var(--terracotta);
+  --color-terracotta-soft: var(--terracotta-soft);
+  --color-stone: var(--stone);
+  --color-stone-soft: var(--stone-soft);
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--ink);
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: var(--font-display);
+    font-variation-settings:
+      "SOFT" 50,
+      "WONK" 0;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Subtle paper grain on main canvas without distraction */
+.paper-grain {
+  background-image: radial-gradient(rgba(35, 32, 28, 0.024) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+
+.dark .paper-grain {
+  background-image: radial-gradient(
+    rgba(242, 236, 228, 0.025) 1px,
+    transparent 0
+  );
+}
+
+/* Tabular numbers for schedules, durations, and metrics */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dialog subtle entrance */
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.animate-overlay-in {
+  animation: overlay-in 150ms ease-out;
+}
+
+.animate-sheet-in {
+  animation: sheet-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-overlay-in,
+  .animate-sheet-in {
+    animation: none;
+  }
+}

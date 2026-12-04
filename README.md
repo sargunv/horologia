@@ -24,6 +24,30 @@ cleaning apps:
   widgets—all sharing one TypeSpec-generated API client against a single static
   Rust + SQLite binary.
 
+## Quick Start
+
+Requires [mise](https://mise.jdx.dev):
+
+```sh
+mise install
+mise run api-gen
+pnpm --filter @horologia/web run build
+
+# Run the workspace test suite and checks
+mise run test
+mise run check
+
+# Boot horologiad with the bundled web UI
+cargo run --bin horologiad -- \
+  --db ./horologia.db \
+  --web-dir web/dist \
+  --addr 127.0.0.1:8080
+```
+
+Open `http://127.0.0.1:8080` to complete initial household setup, or query via
+`horoctl health`, `horoctl tasks list`, `horoctl rules check`, and
+`horoctl simulate`.
+
 ## Architecture
 
 Read the full vision and architecture in [`docs/vision.md`](./docs/vision.md).
