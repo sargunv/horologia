@@ -110,6 +110,7 @@ export function TaskRow({
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const pending = actions.isPending(task.id);
   const { bucket, openOccurrenceCount } = task.projection;
+  const completed = bucket === "completed";
   const recurring = task.schedule.kind !== "once";
   const quiet = isQuietBucket(bucket);
   const notePreview = task.notes.trim().split("\n")[0] ?? "";
@@ -125,26 +126,32 @@ export function TaskRow({
       <button
         type="button"
         role="checkbox"
-        aria-checked={pending}
-        aria-label={`Complete ${task.title}`}
+        aria-checked={completed || pending}
+        aria-label={
+          completed ? `Mark ${task.title} not done` : `Complete ${task.title}`
+        }
         disabled={pending}
-        onClick={() => void actions.complete(task)}
+        onClick={() =>
+          void (completed ? actions.reopen(task) : actions.complete(task))
+        }
         className={cn(
           "group/check flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors",
           pending
             ? "border-accent bg-accent text-accent-ink"
-            : bucket === "overdue"
-              ? "border-terracotta/70 hover:bg-terracotta-soft"
-              : bucket === "due_today"
-                ? "border-ochre/70 hover:bg-ochre-soft"
-                : "border-border-strong hover:border-accent hover:bg-accent-soft",
+            : completed
+              ? "border-sage bg-sage-soft text-sage hover:border-border-strong hover:bg-surface hover:text-ink-faint"
+              : bucket === "overdue"
+                ? "border-terracotta/70 hover:bg-terracotta-soft"
+                : bucket === "due_today"
+                  ? "border-ochre/70 hover:bg-ochre-soft"
+                  : "border-border-strong hover:border-accent hover:bg-accent-soft",
         )}
       >
         <Check
           strokeWidth={3}
           className={cn(
             "h-3 w-3 transition-opacity",
-            pending
+            pending || completed
               ? "opacity-100"
               : "text-accent opacity-0 group-hover/check:opacity-100",
           )}
@@ -159,7 +166,11 @@ export function TaskRow({
         <span
           className={cn(
             "truncate text-sm",
-            quiet ? "text-ink-muted" : "text-ink",
+            completed
+              ? "text-ink-muted line-through decoration-ink-faint/50"
+              : quiet
+                ? "text-ink-muted"
+                : "text-ink",
           )}
         >
           {task.title}

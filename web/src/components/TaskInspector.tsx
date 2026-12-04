@@ -7,6 +7,7 @@ import {
   MoreHorizontal,
   Pencil,
   Repeat,
+  RotateCcw,
   CalendarDays,
   Trash2,
   X,
@@ -166,6 +167,7 @@ function InspectorBody({
   const [scheduleOpen, setScheduleOpen] = useState(editSchedule);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const archived = task.archivedAt !== null;
+  const completed = task.projection.bucket === "completed";
   const recurring = task.schedule.kind !== "once";
   const today = todayPlainDate();
 
@@ -190,7 +192,7 @@ function InspectorBody({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            {!archived && (
+            {!archived && !completed && (
               <>
                 <TaskActionItems
                   task={task}
@@ -198,6 +200,17 @@ function InspectorBody({
                   includeSnooze={false}
                   onPickSnoozeDate={() => setSnoozeOpen(true)}
                 />
+                <DropdownMenuSeparator />
+              </>
+            )}
+            {!archived && completed && (
+              <>
+                <DropdownMenuItem onSelect={() => void actions.reopen(task)}>
+                  <span className="flex items-center gap-2">
+                    <RotateCcw className="h-3.5 w-3.5 text-ink-faint" />
+                    Mark not done
+                  </span>
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>
             )}
@@ -243,7 +256,21 @@ function InspectorBody({
           <TitleField task={task} actions={actions} />
           <p className="text-[13px] text-ink-muted">{task.projection.reason}</p>
 
-          {!archived && (
+          {!archived && completed && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={actions.isPending(task.id)}
+                onClick={() => void actions.reopen(task)}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Mark not done
+              </Button>
+            </div>
+          )}
+
+          {!archived && !completed && (
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 variant="primary"
@@ -391,7 +418,11 @@ function InspectorBody({
           <h3 className="mb-1.5 text-xs font-semibold text-ink-muted">
             Activity
           </h3>
-          <ActivitySnippet taskId={task.id} users={allUsers} />
+          <ActivitySnippet
+            taskId={task.id}
+            users={allUsers}
+            actions={actions}
+          />
         </section>
       </div>
 
@@ -699,9 +730,11 @@ function eventVerb(event: TaskEvent): string {
 function ActivitySnippet({
   taskId,
   users,
+  actions,
 }: {
   taskId: string;
   users: ReadonlyArray<User>;
+  actions: TaskActions;
 }) {
   const events = useTaskEvents(taskId, 6);
   const list = events.data ?? [];
@@ -715,11 +748,16 @@ function ActivitySnippet({
     <ol className="flex flex-col gap-1">
       {list.map((ev) => {
         const actor = users.find((u) => u.id === ev.actorUserId);
+        const undoable =
+          !ev.undoneAt &&
+          (ev.kind === "completed" ||
+            ev.kind === "skipped" ||
+            ev.kind === "snoozed");
         return (
           <li
             key={ev.id}
             className={cn(
-              "flex items-baseline gap-2 text-[13px]",
+              "flex items-center gap-2 text-[13px]",
               ev.undoneAt && "text-ink-faint line-through",
             )}
           >
@@ -733,6 +771,15 @@ function ActivitySnippet({
             >
               {formatRelativeTime(ev.occurredAt)}
             </span>
+            {undoable && (
+              <button
+                type="button"
+                onClick={() => void actions.undo(ev.taskId, ev.id)}
+                className="shrink-0 rounded px-1.5 py-0.5 text-xs font-medium text-accent transition-colors hover:bg-accent-soft"
+              >
+                Undo
+              </button>
+            )}
           </li>
         );
       })}

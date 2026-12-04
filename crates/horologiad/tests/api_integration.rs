@@ -1855,3 +1855,70 @@ async fn starlark_lsp_websocket_end_to_end() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn once_task_cannot_be_double_completed_and_undo_reopens() {
+    let app = TestApp::new().await;
+    let (_admin, cookie) = app.setup_admin().await;
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&cookie),
+            None,
+            Some(json!({
+                "title": "glasses",
+                "schedule": { "kind": "once", "due": null }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: TaskWithProjection = parse_json(&body);
+    assert_eq!(created.projection.bucket, TaskStatusBucket::Anytime);
+
+    // First completion succeeds
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", created.task.id),
+            Some(&cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let completed: TaskActionResponse = parse_json(&body);
+    assert_eq!(
+        completed.task.projection.bucket,
+        TaskStatusBucket::Completed
+    );
+
+    // Second completion on an already-completed one-off task is rejected
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", created.task.id),
+            Some(&cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let err: Value = parse_json(&body);
+    assert_eq!(err["code"], "already_completed");
+
+    // Undoing the completion reopens the task back to Anytime
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/undo", created.task.id),
+            Some(&cookie),
+            None,
+            Some(json!({ "eventId": completed.event.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let reopened: TaskWithProjection = parse_json(&body);
+    assert_eq!(reopened.projection.bucket, TaskStatusBucket::Anytime);
+}

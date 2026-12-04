@@ -17,6 +17,7 @@ import { useToast } from "./toast";
 
 export interface TaskActions {
   complete: (task: TaskWithProjection) => Promise<void>;
+  reopen: (task: TaskWithProjection) => Promise<void>;
   skip: (task: TaskWithProjection) => Promise<void>;
   snooze: (
     task: TaskWithProjection,
@@ -149,6 +150,42 @@ export function useTaskActions(): TaskActions {
       );
     },
     [run, withUndo],
+  );
+
+  const reopen = useCallback(
+    async (task: TaskWithProjection) => {
+      const reopened = await run(
+        task.id,
+        "Could not mark task not done",
+        async () => {
+          const events = unwrapData(
+            await api.GET("/events", {
+              params: { query: { taskId: task.id, limit: 50 } },
+            }),
+          );
+          const toUndo = events.filter(
+            (ev) =>
+              !ev.undoneAt &&
+              (ev.kind === "completed" || ev.kind === "skipped"),
+          );
+          if (toUndo.length === 0) return null;
+          let latest: TaskWithProjection | null = null;
+          for (const ev of toUndo) {
+            latest = unwrapData(
+              await api.POST("/tasks/{id}/undo", {
+                params: { path: { id: task.id } },
+                body: { eventId: ev.id },
+              }),
+            );
+          }
+          return latest;
+        },
+      );
+      if (reopened) {
+        pushToast({ title: `Marked not done: ${reopened.title}` }, 3000);
+      }
+    },
+    [pushToast, run],
   );
 
   const skip = useCallback(
@@ -298,6 +335,7 @@ export function useTaskActions(): TaskActions {
   return useMemo(
     () => ({
       complete,
+      reopen,
       skip,
       snooze,
       unsnooze,
@@ -307,6 +345,17 @@ export function useTaskActions(): TaskActions {
       create,
       isPending,
     }),
-    [complete, skip, snooze, unsnooze, undo, update, remove, create, isPending],
+    [
+      complete,
+      reopen,
+      skip,
+      snooze,
+      unsnooze,
+      undo,
+      update,
+      remove,
+      create,
+      isPending,
+    ],
   );
 }

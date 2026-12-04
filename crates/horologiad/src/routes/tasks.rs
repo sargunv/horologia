@@ -353,6 +353,15 @@ pub async fn complete(
     let away = state.store.list_away_periods().await?;
     let current_proj = project_task(&task, &events, &away, completed_at, tz);
 
+    if matches!(task.schedule, Schedule::Once { .. })
+        && current_proj.bucket == TaskStatusBucket::Completed
+    {
+        return Err(AppError::conflict(
+            "already_completed",
+            "Task is already completed",
+        ));
+    }
+
     let for_occurrence_date =
         if matches!(task.schedule, Schedule::Calendar { .. }) && task.due_override_at.is_none() {
             current_proj
@@ -441,6 +450,15 @@ pub async fn skip(
     let events = state.store.list_events_for_task(&task.id).await?;
     let away = state.store.list_away_periods().await?;
     let current_proj = project_task(&task, &events, &away, now, tz);
+
+    if matches!(task.schedule, Schedule::Once { .. })
+        && current_proj.bucket == TaskStatusBucket::Completed
+    {
+        return Err(AppError::conflict(
+            "already_completed",
+            "Task is already completed",
+        ));
+    }
 
     let for_occurrence_date =
         if matches!(task.schedule, Schedule::Calendar { .. }) && task.due_override_at.is_none() {

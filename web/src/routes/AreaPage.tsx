@@ -25,9 +25,11 @@ import { isQuietBucket } from "../lib/dueness";
 import { useAllTasksWithArchived, useAreas } from "../lib/queries";
 import { byCreated, byDueDate, byUrgency } from "../lib/sort";
 import { useToast } from "../lib/toast";
+import { useTaskActions } from "../lib/useTaskActions";
 import { useVisibleTasks } from "../lib/useVisibleTasks";
 import { useInspector } from "../lib/view";
 import { Button } from "../ui/Button";
+import { cn } from "../ui/cn";
 import { Dialog, DialogContent } from "../ui/Dialog";
 import {
   DropdownMenu,
@@ -215,6 +217,7 @@ export function AreaPage({ areaId }: { areaId: string }) {
 function DoneLog({ areaId }: { areaId: string }) {
   const query = useAllTasksWithArchived();
   const inspector = useInspector();
+  const actions = useTaskActions();
   const done = useMemo(
     () =>
       (query.data ?? [])
@@ -249,16 +252,39 @@ function DoneLog({ areaId }: { areaId: string }) {
       {done.map((task) => {
         const when =
           task.projection.lastCompletedAt ?? task.archivedAt ?? task.updatedAt;
+        const canReopen =
+          task.archivedAt === null && task.projection.bucket === "completed";
+        const pending = actions.isPending(task.id);
         return (
-          <li key={task.id}>
-            <button
-              type="button"
-              onClick={() => inspector.open(task.id)}
-              className="flex h-10 w-full items-center gap-3 px-4 text-left hover:bg-subtle/70"
-            >
+          <li
+            key={task.id}
+            className={cn(
+              "flex h-11 items-center gap-3 px-4 transition-colors hover:bg-subtle/70 md:h-10",
+              pending && "opacity-60",
+            )}
+          >
+            {canReopen ? (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={!pending}
+                aria-label={`Mark ${task.title} not done`}
+                disabled={pending}
+                onClick={() => void actions.reopen(task)}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-sage/40 bg-sage-soft text-sage transition-colors hover:border-border-strong hover:bg-surface hover:text-ink-faint"
+              >
+                <Check className="h-3 w-3" strokeWidth={3} />
+              </button>
+            ) : (
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sage-soft text-sage">
                 <Check className="h-3 w-3" strokeWidth={3} />
               </span>
+            )}
+            <button
+              type="button"
+              onClick={() => inspector.open(task.id)}
+              className="flex h-full min-w-0 flex-1 items-center gap-2 text-left focus:outline-none focus-visible:underline"
+            >
               <span className="min-w-0 flex-1 truncate text-sm text-ink-muted line-through decoration-ink-faint/50">
                 {task.title}
               </span>
