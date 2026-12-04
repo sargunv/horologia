@@ -1,0 +1,12 @@
+/target
+**/node_modules
+/web/dist
+/web/src/routeTree.gen.ts
+/api/gen
+/packages/api-client/src/gen
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+.env
+.env.local

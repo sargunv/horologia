@@ -15,14 +15,14 @@ cleaning apps:
   (preferred-day snapping, active seasons, lead time, skip/snooze, and vacation
   pauses)—all powered by one pure Rust kernel with live schedule previews.
 - **Embedded Starlark & AI steward.** Complex chained or conditional routines
-  live in pure, sandboxed Starlark scripts that can be simulated before
-  enabling and authored in plain English via a built-in agent, with immutable
-  revision history in SQLite.
+  live in pure, sandboxed Starlark scripts that can be simulated before enabling
+  and authored in plain English via a built-in agent, with immutable revision
+  history in SQLite.
 - **Web + native-feeling iOS & Android mobile apps.** A calm React + Tailwind
   v4 + Radix UI web app paired with an Expo mobile app rendering real SwiftUI
-  (iOS), Jetpack Compose Material 3 (Android), and native Home Screen widgets—all
-  sharing one TypeSpec-generated API client against a single static Rust +
-  SQLite binary.
+  (iOS), Jetpack Compose Material 3 (Android), and native Home Screen
+  widgets—all sharing one TypeSpec-generated API client against a single static
+  Rust + SQLite binary.
 
 ## Architecture
 

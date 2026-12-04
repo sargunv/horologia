@@ -7,8 +7,8 @@ Household task apps are stuck between two bad extremes:
 1. **Phone-locked gamified cleaning apps** (most notably Tody), which get one
    core insight right—treating chores as a continuous _dueness_ gradient rather
    than a brittle calendar that punishes you for missing a day—while trapping
-   you in a cramped mobile-only UI, deep room-hierarchy navigation, rigid
-   "every N days after completion" scheduling, and unnecessary scorekeeping.
+   you in a cramped mobile-only UI, deep room-hierarchy navigation, rigid "every
+   N days after completion" scheduling, and unnecessary scorekeeping.
 2. **Over-engineered project managers ("Jira for your house")**, including the
    first attempt at Horologia (`horologia-old`), which drown everyday routines
    in multi-tenant spaces, custom status/priority/effort schemas, ten-way task
@@ -16,9 +16,9 @@ Household task apps are stuck between two bad extremes:
    still making ordinary household chores tedious to configure and maintain.
 
 Horologia starts from a simpler premise: **keep the daily surface ruthlessly
-calm, invest the engineering depth into a pure, deterministic recurrence
-kernel, and isolate complex household workflows in pure embedded Starlark
-backed by an embedded AI steward.**
+calm, invest the engineering depth into a pure, deterministic recurrence kernel,
+and isolate complex household workflows in pure embedded Starlark backed by an
+embedded AI steward.**
 
 - **Daily use stays effortless.** One shared household, flat optional areas,
   one-off and recurring chores side by side, native-feeling iOS (SwiftUI) and
@@ -48,8 +48,8 @@ These are recurring problems observed in Tody, generic to-do apps, and
    "every 2 weeks after I actually vacuumed, snapped to Saturday," and forcing
    calendar-anchored obligations into Tody-style completion intervals breaks
    bills, trash night, and seasonal maintenance.
-2. **Conflated miss policies.** Missing rent, missing an HVAC filter change,
-   and missing Tuesday trash night require three completely different behaviors
+2. **Conflated miss policies.** Missing rent, missing an HVAC filter change, and
+   missing Tuesday trash night require three completely different behaviors
    (pile up, stay overdue as one item, or roll forward after a grace window).
    Treating them identically guarantees either missed bills or walls of phantom
    debt.
@@ -76,39 +76,37 @@ These are recurring problems observed in Tody, generic to-do apps, and
 
 ## 3. Core Design Principles
 
-1. **Tiny domain surface, deep scheduling core.**
-   The entire domain consists of six first-class concepts: **Users**, **Areas**,
-   **Tasks**, **Task Events**, **Away Periods**, and **Starlark Rules**. No
-   multi-tenant spaces, no customizable status workflows, no recipes, no
-   fairness points.
-2. **Pure, deterministic scheduling kernel.**
-   Task projection is a pure Rust function:
-   `(task, events, away_periods, now, tz) -> TaskProjection`. The exact same
-   engine drives live task state, Home Screen widget payloads, and the stateless
-   `/api/schedules/preview` endpoint—zero duplicated date, DST, or month-end
-   math in TypeScript clients.
+1. **Tiny domain surface, deep scheduling core.** The entire domain consists of
+   six first-class concepts: **Users**, **Areas**, **Tasks**, **Task Events**,
+   **Away Periods**, and **Starlark Rules**. No multi-tenant spaces, no
+   customizable status workflows, no recipes, no fairness points.
+2. **Pure, deterministic scheduling kernel.** Task projection is a pure Rust
+   function: `(task, events, away_periods, now, tz) -> TaskProjection`. The
+   exact same engine drives live task state, Home Screen widget payloads, and
+   the stateless `/api/schedules/preview` endpoint—zero duplicated date, DST, or
+   month-end math in TypeScript clients.
 3. **Two-layer expressiveness (90 / 10 split).**
    - **Layer 1 (structured UI):** Typed schedules + orthogonal modifiers cover
      ~90% of household tasks and take three taps to edit on a phone.
    - **Layer 2 (embedded Starlark):** Pure, sandboxed event hooks handle the
      remaining 10% (chaining, conditional handoffs, every-Nth maintenance)
      without adding a single column to the core task model.
-4. **SQLite WAL as canonical source of truth.**
-   Unlike infrastructure config (`domusd`), household chores are mutated dozens
-   of times a day from phones. SQLite WAL is the single source of truth for both
-   tasks and Starlark rules, with immutable revision history on every rule for
-   instant diffing and one-click rollback. (An optional read-only `--rules-dir`
-   loader can be added later if filesystem GitOps for rules is ever desired.)
-5. **Separate service, clean boundaries.**
-   Horologia runs alongside `domusd` on the homelab as its own small static
-   binary rather than a pillar inside `domusd`—keeping blast radius, deploy
-   cadence, UX surface, and state lifecycle cleanly decoupled. Any future
-   smart-home synergy (e.g., washer power plug hitting 0W → triggering "Move
-   laundry to dryer") happens over a clean HTTP/webhook API boundary.
-6. **Native feel on both phones, one typed contract.**
-   A single `api/main.tsp` TypeSpec contract emits OpenAPI 3, generating one
-   shared TypeScript client (`packages/api-client`) consumed by both the React
-   web SPA and the Expo mobile app.
+4. **SQLite WAL as canonical source of truth.** Unlike infrastructure config
+   (`domusd`), household chores are mutated dozens of times a day from phones.
+   SQLite WAL is the single source of truth for both tasks and Starlark rules,
+   with immutable revision history on every rule for instant diffing and
+   one-click rollback. (An optional read-only `--rules-dir` loader can be added
+   later if filesystem GitOps for rules is ever desired.)
+5. **Separate service, clean boundaries.** Horologia runs alongside `domusd` on
+   the homelab as its own small static binary rather than a pillar inside
+   `domusd`—keeping blast radius, deploy cadence, UX surface, and state
+   lifecycle cleanly decoupled. Any future smart-home synergy (e.g., washer
+   power plug hitting 0W → triggering "Move laundry to dryer") happens over a
+   clean HTTP/webhook API boundary.
+6. **Native feel on both phones, one typed contract.** A single `api/main.tsp`
+   TypeSpec contract emits OpenAPI 3, generating one shared TypeScript client
+   (`packages/api-client`) consumed by both the React web SPA and the Expo
+   mobile app.
 
 ---
 
@@ -116,14 +114,14 @@ These are recurring problems observed in Tody, generic to-do apps, and
 
 ### 4.1 Core Entities
 
-| Entity | Role |
-|---|---|
-| **`User`** | Household member (OIDC subject and/or local login, display name, accent color). |
-| **`Area`** | Flat optional grouping (e.g. Kitchen, Bathroom, Yard, Admin). Used for browsing and filtering, never a mandatory folder hierarchy. |
-| **`Task`** | A one-off or recurring household obligation: title, optional notes, optional `area_id`, `ownership`, `schedule`, `modifiers`, `paused` flag, optional `snoozed_until`, and `archived_at`. |
-| **`TaskEvent`** | Append-only event log (`completed`, `skipped`, `snoozed`, `rule_triggered`, `created`) storing `actor_user_id`, `occurred_at`, optional `for_occurrence_date`, and optional note. Powers "when did we last...?" history, undo, and deterministic schedule projection. |
-| **`AwayPeriod`** | Named household date range (`start_date..=end_date`, e.g. "Japan trip") with configurable away policy (freezes decay clocks by default). |
-| **`RuleScript` & `RuleRevision`** | Named Starlark automation script (`enabled | shadow | disabled`) with immutable versioned source snapshots, author/agent metadata, and execution logs. |
+| Entity                            | Role                                                                                                                                                                                                                                                                  |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`User`**                        | Household member (OIDC subject and/or local login, display name, accent color).                                                                                                                                                                                       |
+| **`Area`**                        | Flat optional grouping (e.g. Kitchen, Bathroom, Yard, Admin). Used for browsing and filtering, never a mandatory folder hierarchy.                                                                                                                                    |
+| **`Task`**                        | A one-off or recurring household obligation: title, optional notes, optional `area_id`, `ownership`, `schedule`, `modifiers`, `paused` flag, optional `snoozed_until`, and `archived_at`.                                                                             |
+| **`TaskEvent`**                   | Append-only event log (`completed`, `skipped`, `snoozed`, `rule_triggered`, `created`) storing `actor_user_id`, `occurred_at`, optional `for_occurrence_date`, and optional note. Powers "when did we last...?" history, undo, and deterministic schedule projection. |
+| **`AwayPeriod`**                  | Named household date range (`start_date..=end_date`, e.g. "Japan trip") with configurable away policy (freezes decay clocks by default).                                                                                                                              |
+| **`RuleScript` & `RuleRevision`** | Named Starlark automation script (`enabled                                                                                                                                                                                                                            | shadow | disabled`) with immutable versioned source snapshots, author/agent metadata, and execution logs. |
 
 ### 4.2 Schedule Primitives
 
@@ -167,14 +165,14 @@ enum Schedule {
 Every calendar schedule declares one of three explicit behaviors when a due slot
 passes without completion:
 
-| Policy | Real-world examples | Semantics |
-|---|---|---|
-| **`Accumulate`** | Rent, monthly bills, quarterly filings | Every missed slot remains open as a distinct obligation. Completing the task clears the oldest pending occurrence, leaving newer ones due. |
-| **`Sticky`** | HVAC filter, water filter, deep-clean oven | At most one active instance. Stays overdue indefinitely until completed or manually skipped, then advances to the next calendar slot after that action. |
+| Policy                       | Real-world examples                           | Semantics                                                                                                                                                                                                                |
+| ---------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`Accumulate`**             | Rent, monthly bills, quarterly filings        | Every missed slot remains open as a distinct obligation. Completing the task clears the oldest pending occurrence, leaving newer ones due.                                                                               |
+| **`Sticky`**                 | HVAC filter, water filter, deep-clean oven    | At most one active instance. Stays overdue indefinitely until completed or manually skipped, then advances to the next calendar slot after that action.                                                                  |
 | **`Expire { grace_hours }`** | Trash night, compost pickup, weekly recycling | At most one active instance. Remains overdue during `grace_hours` (`0` = expires at end of due day; e.g. `12` = visible through next morning), then automatically rolls forward to the next slot without piling up debt. |
 
-*(After-completion chores do not need a miss policy: their interval clock simply
-restarts when completed or skipped.)*
+_(After-completion chores do not need a miss policy: their interval clock simply
+restarts when completed or skipped.)_
 
 #### Continuous Dueness & Ranking
 
@@ -197,20 +195,18 @@ Starlark-scheduled handoffs), preventing DST drift.
 
 Modifiers compose cleanly across any recurring schedule:
 
-1. **Preferred weekday / snap window** *(applies to `AfterCompletion`)*:
+1. **Preferred weekday / snap window** _(applies to `AfterCompletion`)_:
    `PreferredDays { weekdays: Vec<Weekday>, mode: SnapMode (Next | Nearest) }`.
-   Example: *"Vacuum every 2 weeks after completion, snapped to Saturday."*
+   Example: _"Vacuum every 2 weeks after completion, snapped to Saturday."_
    Finishing on a Wednesday does not permanently shift the routine to
    Wednesdays.
-2. **Active season:**
-   `SeasonWindow { start: MonthDay, end: MonthDay }`. Supports wrap-around
-   windows (e.g. `Nov 1..Mar 31` for humidifier cleaning, `Apr 15..Oct 31` for
-   lawn mowing). Tasks go dormant outside their active season and wake cleanly
-   at season start without accumulated overdue debt.
-3. **Lead time / visibility window:**
-   Controls when an upcoming chore begins surfacing in "Ready / Soon"
-   (`lead_days` for calendar/one-off tasks, or a dueness threshold such as
-   `0.75` for after-completion tasks).
+2. **Active season:** `SeasonWindow { start: MonthDay, end: MonthDay }`.
+   Supports wrap-around windows (e.g. `Nov 1..Mar 31` for humidifier cleaning,
+   `Apr 15..Oct 31` for lawn mowing). Tasks go dormant outside their active
+   season and wake cleanly at season start without accumulated overdue debt.
+3. **Lead time / visibility window:** Controls when an upcoming chore begins
+   surfacing in "Ready / Soon" (`lead_days` for calendar/one-off tasks, or a
+   dueness threshold such as `0.75` for after-completion tasks).
 4. **First-class Skip, Snooze, Pause, and Away Periods:**
    - **Skip:** Advances the cycle (or clears the oldest accumulated occurrence)
      and appends a `skipped` event—never faking a completion in history.
@@ -241,7 +237,7 @@ enum Ownership {
 - **Anyone can complete any task.** History records who actually completed it
   (`actor_user_id`).
 - **Smart rotation on pitch-in:** When someone completes a `Rotating` task,
-  `next_index` advances to the member *after whoever actually did it* (if they
+  `next_index` advances to the member _after whoever actually did it_ (if they
   are in the rotation pool)—so covering your partner's turn naturally hands the
   next turn to them instead of immediately assigning you twice in a row.
 - **No points, no fairness leaderboards.** Just clear ownership and a clean
@@ -321,7 +317,7 @@ def on_complete(ctx, event):
 #### Simulation & Revision History
 
 - **Shadow mode & dry-run simulation:** Every rule can run in `shadow` mode
-  (recording what it *would* have done without mutating tasks) or be simulated
+  (recording what it _would_ have done without mutating tasks) or be simulated
   offline via `horoctl simulate --days 60` and the web UI simulator.
 - **SQLite revisions:** Saving a rule appends an immutable `RuleRevision` row
   with timestamp, author (human or agent), and summary, allowing side-by-side
@@ -335,9 +331,9 @@ lives in an optional drawer/sheet—never competing with the daily task list:
 - **Plain-English rule authoring:** Describe a partner's multi-step routine in
   natural language; the agent drafts the Starlark script, runs a 60-day
   simulation, explains the resulting timeline, and saves only after approval.
-- **Conversational household management:** *"We're out of town Dec 15–28, set up
-  an away period"*, *"When did we last change the fridge water filter?"*, or
-  *"Move all yard tasks into an Apr–Oct season."*
+- **Conversational household management:** _"We're out of town Dec 15–28, set up
+  an away period"_, _"When did we last change the fridge water filter?"_, or
+  _"Move all yard tasks into an Apr–Oct season."_
 - **Read vs. write discipline:** Read/query/simulate tools run freely; mutations
   and rule edits present a clear, reviewable diff/action preview before
   applying.
@@ -354,8 +350,8 @@ Radix UI primitives, Lucide icons, TanStack Router, TanStack Query, and
 themes.
 
 - **Now (Focus) view (default):** Calm, scannable list ranked smoothly by
-  urgency/dueness, grouped simply into *Needs Attention*, *Due Today*, and
-  *Coming Up*. Fast filter pills for **Mine / Partner / Everyone** and **Area**.
+  urgency/dueness, grouped simply into _Needs Attention_, _Due Today_, and
+  _Coming Up_. Fast filter pills for **Mine / Partner / Everyone** and **Area**.
   One-click Done with an undo toast; unobtrusive Skip and Snooze actions.
 - **Areas view:** Clean grid/list of rooms/areas showing aggregate freshness at
   a glance—useful when standing in the kitchen with 15 minutes to spare, without
@@ -372,8 +368,8 @@ themes.
 ### 6.2 Mobile App & Home Screen Widgets (`mobile/`)
 
 Built with **Expo (React Native, TypeScript)** sharing the generated
-`@horologia/api-client` package so iOS (partner) and Android (you) stay in lockstep
-from one codebase:
+`@horologia/api-client` package so iOS (partner) and Android (you) stay in
+lockstep from one codebase:
 
 - **Native platform feel via `@expo/ui`:**
   - **iOS:** Renders genuine **SwiftUI** controls, sheets, pickers, and system
@@ -384,8 +380,8 @@ from one codebase:
   - Native **iOS Home Screen & Lock Screen widgets** and **Android Home Screen
     widgets** generated through Expo Continuous Native Generation (CNG).
   - Backed by a compact, fast `GET /api/widget` endpoint returning pre-ranked
-    "Due Now" items (configurable per widget instance: *Mine*, *Household*, or a
-    specific *Area*), dueness indicator, and deep links into the app—plus
+    "Due Now" items (configurable per widget instance: _Mine_, _Household_, or a
+    specific _Area_), dueness indicator, and deep links into the app—plus
     interactive tap-to-complete where supported by the host OS.
 - **Daily-first mobile scope:** Focus list, quick complete/skip/snooze, Areas
   browse, quick add/edit task, and Away periods. (Heavy Starlark editing can
@@ -474,10 +470,10 @@ explicitly **out of scope** for v1:
   bearer-token auth, calm Tailwind v4 + Radix UI web SPA (Focus view, Areas,
   Task Editor with live preview, History, Away periods, Starlark editor +
   simulator).
-- **Milestone 4 — Expo Mobile App & Home Screen Widgets:** Native-feeling
+- **Milestone 4 — Embedded AI Steward & Polish:** Provider-agnostic `rig-agent`
+  drawer for natural-language rule authoring, simulation previews, and bulk
+  schedule adjustments, plus optional webhooks for future `domusd` integration.
+- **Milestone 5 — Expo Mobile App & Home Screen Widgets:** Native-feeling
   `@expo/ui` iOS (SwiftUI) and Android (Material 3) app, `GET /api/widget`, and
   `expo-widgets` Home Screen widgets on both platforms—ready to cut over from
   Tody.
-- **Milestone 5 — Embedded AI Steward & Polish:** Provider-agnostic `rig-agent`
-  drawer for natural-language rule authoring, simulation previews, and bulk
-  schedule adjustments, plus optional webhooks for future `domusd` integration.
