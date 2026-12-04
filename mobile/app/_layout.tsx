@@ -54,6 +54,7 @@ function AuthenticatedShell() {
         options={{
           title: "Task",
           headerLargeTitle: false,
+          headerBackButtonDisplayMode: "minimal",
         }}
       />
       <Stack.Screen
