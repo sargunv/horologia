@@ -1,0 +1,9 @@
+# fdroidserver's config for the F-Droid repo (.github/workflows/android-fdroid.yml).
+# The workflow adds the signing settings from the repository's Actions secrets.
+repo_url: https://code.sargunv.dev/horologia/repo
+repo_name: Horologia
+repo_description: >-
+  Releases of Horologia, a self-hosted household task manager. Built and signed
+  by the sargunv/horologia GitHub workflows.
+# Keeps the newest three releases in the repo, which is all the workflow downloads.
+archive_older: 3

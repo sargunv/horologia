@@ -24,6 +24,18 @@ cleaning apps:
   widgets—all sharing one TypeSpec-generated API client against a single static
   Rust + SQLite binary.
 
+## Download (Android)
+
+Get the APK from [Releases](https://github.com/sargunv/horologia/releases).
+`nightly` is the latest build of `main`.
+
+To get updates to releases:
+
+- F-Droid client: add the repo
+  `https://code.sargunv.dev/horologia/repo?fingerprint=7d45e8ae7d1aaae90a430cc20449c462b15c2e91eba8488db7c02203d5ce2611`.
+- Obtainium:
+  [add Horologia](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.sargunv.horologia%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fsargunv%2Fhorologia%22%2C%22author%22%3A%22sargunv%22%2C%22name%22%3A%22Horologia%22%2C%22preferredApkIndex%22%3A0%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22releaseTitleAsVersion%5C%22%3Atrue%2C%5C%22versionDetection%5C%22%3Atrue%2C%5C%22apkFilterRegEx%5C%22%3A%5C%22%5EHorologia-.*%5C%5C%5C%5C.apk%24%5C%22%2C%22autoApkFilterByArch%5C%22%3Atrue%2C%5C%22trackOnly%5C%22%3Afalse%7D%22%2C%22overrideSource%22%3Anull%7D).
+
 ## Quick Start
 
 Requires [mise](https://mise.jdx.dev):

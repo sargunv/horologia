@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      - run: mise run check
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      - run: mise run test
+      - run: pnpm --filter @horologia/web run build
+      - run: pnpm --filter @horologia/mobile run typecheck
+
+  # Replaces the floating nightly release with this commit's build.
+  nightly:
+    if: github.event_name == 'push'
+    needs: [lint, test]
+    uses: ./.github/workflows/android-nightly.yml
+    permissions:
+      contents: write
+    secrets:
+      HOROLOGIA_KEYSTORE_BASE64: ${{ secrets.HOROLOGIA_KEYSTORE_BASE64 }}
+      HOROLOGIA_KEYSTORE_PASSWORD: ${{ secrets.HOROLOGIA_KEYSTORE_PASSWORD }}
+      HOROLOGIA_KEY_ALIAS: ${{ secrets.HOROLOGIA_KEY_ALIAS }}
+      HOROLOGIA_KEY_PASSWORD: ${{ secrets.HOROLOGIA_KEY_PASSWORD }}

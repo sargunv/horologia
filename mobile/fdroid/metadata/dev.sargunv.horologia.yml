@@ -1,0 +1,13 @@
+Categories:
+  - Time
+License: MIT
+SourceCode: https://github.com/sargunv/horologia
+IssueTracker: https://github.com/sargunv/horologia/issues
+Changelog: https://github.com/sargunv/horologia/releases
+
+AutoName: Horologia
+Summary: Self-hosted household task manager with recurring schedules and widgets
+Description: |-
+  Native Android companion app for Horologia, a self-hosted household task
+  manager with recurring schedules, areas, away periods, Steward assistant,
+  and a Home Screen widget.
