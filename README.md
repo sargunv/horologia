@@ -27,7 +27,8 @@ cleaning apps:
 ## Download (Android)
 
 Get the APK from [Releases](https://github.com/sargunv/horologia/releases).
-`nightly` is the latest build of `main`.
+`android-v*` tags publish Android releases (decoupled from server `v*` tags),
+and `nightly` is the latest build of `main`.
 
 To get updates to releases:
 

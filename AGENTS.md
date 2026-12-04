@@ -1,7 +1,7 @@
 # Horologia
 
-A calm, self-hosted household task manager with a deterministic recurrence
-engine, embedded Starlark automation, and a React web UI.
+A self-hosted household task manager with a deterministic recurrence engine,
+embedded Starlark automation, a React web UI, and native iOS/Android apps.
 
 ## Project map
 
@@ -15,9 +15,11 @@ engine, embedded Starlark automation, and a React web UI.
   serving
 - `crates/horoctl/` — CLI for health, tasks, rule validation, and offline
   simulation
-- `packages/api-client/` — Generated TypeScript OpenAPI client shared by web
-  (and future mobile)
+- `packages/api-client/` — Generated TypeScript OpenAPI client shared by web and
+  mobile
 - `web/` — React 19 + Vite (`vite-plus`) + Tailwind v4 + unstyled Radix UI SPA
+- `mobile/` — Expo (React Native + SwiftUI + Jetpack Compose Material 3 + native
+  Home Screen widgets)
 - `docs/vision.md` — Architecture and product design spec
 
 ## Dev tool commands
@@ -29,6 +31,23 @@ Run `mise tasks ls --all` for the full list. Key commands:
 - `mise run check` — Run all linters and formatters (`hk check --all`)
 - `mise run fix` — Auto-fix formatting and lint issues (`hk fix --all`)
 - `mise run test` — Run the Rust workspace test suite (`cargo test --workspace`)
+
+## API evolution & v0 epoch
+
+**During the `v0` epoch, it is explicitly okay to make breaking API changes
+whenever they make the design cleaner.** Do **not** pile on
+backwards-compatibility shims, deprecated aliases, dual-field parsers, or legacy
+fallbacks when adding features right now.
+
+The `/api/v1` route prefix, `HealthResponse` handshake (`apiVersion`,
+`minClientVersion`, `capabilities`), and `X-Horologia-Client` request header are
+lightweight scaffolding put in place now to prepare for a future `v1.0` App
+Store / Play Store release (when self-hosted servers and store-distributed
+clients will skew in both directions and `/api/v1` will switch to additive-only
+evolution with automated OpenAPI breaking-change checks).
+
+Release tags are decoupled: `v*` for the server/web service and `android-v*` for
+Android APK / F-Droid releases (`nightly` tracks `main`).
 
 ## Project invariants
 

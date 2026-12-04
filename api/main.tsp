@@ -3,6 +3,15 @@ import "@typespec/openapi";
 
 using TypeSpec.Http;
 
+// NOTE — v0 API evolution policy:
+// During the v0 epoch, breaking changes to this schema are welcome whenever
+// they keep the API cleaner. Do NOT add backwards-compatibility shims,
+// deprecated aliases, or fallback fields yet.
+//
+// The `/api/v1` prefix and the `HealthResponse` version/capability handshake
+// (`apiVersion`, `minClientVersion`, `capabilities`) are lightweight
+// scaffolding to prepare for a future v1.0 store release, when self-hosted
+// servers and store-updated mobile apps will skew in both directions.
 @service(#{ title: "Horologia API" })
 @server("/api/v1", "Horologia API v1")
 namespace Horologia;
@@ -16,6 +25,16 @@ model ApiError {
 model HealthResponse {
   status: "ok";
   version: string;
+
+  /** Monotonic wire-contract version; frozen to additive-only evolution at v1.0. */
+  apiVersion: int32;
+
+  /** Minimum client version required by this server, or null when unenforced (v0). */
+  minClientVersion: string | null;
+
+  /** Open-ended feature flags advertised by this server (clients must ignore unknown entries). */
+  capabilities: string[];
+
   timezone: string;
 }
 

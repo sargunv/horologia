@@ -41,7 +41,7 @@ jobs:
         run: |
           mkdir repo
           gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
-            --jq '[.[].tagName | select(startswith("v"))][:3][]' |
+            --jq '[.[].tagName | select(startswith("android-v"))][:3][]' |
             xargs -r -n 1 gh release download --pattern 'Horologia-*.apk' --dir repo
           ls -l repo
 

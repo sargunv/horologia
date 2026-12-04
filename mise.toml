@@ -40,7 +40,7 @@ run = '''
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
 fnox get HOROLOGIA_KEYSTORE_BASE64 | base64 -d > "$d/release.keystore"
-HOROLOGIA_VERSION_NAME="${HOROLOGIA_VERSION_NAME:-$(git describe --tags --exact-match 2>/dev/null | sed 's/^v//' || echo "nightly-$(git rev-parse --short HEAD)")}"
+HOROLOGIA_VERSION_NAME="${HOROLOGIA_VERSION_NAME:-$(git describe --tags --exact-match --match 'android-v*' 2>/dev/null | sed 's/^android-v//' || echo "nightly-$(git rev-parse --short HEAD)")}"
 HOROLOGIA_VERSION_CODE="${HOROLOGIA_VERSION_CODE:-$(git rev-list --count HEAD)}"
 export HOROLOGIA_VERSION_NAME HOROLOGIA_VERSION_CODE
 (cd mobile && pnpm exec expo prebuild --platform android --clean --no-install)

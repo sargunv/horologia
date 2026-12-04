@@ -2,9 +2,9 @@ name: Android Release
 
 on:
   push:
-    # v1.2.3 publishes release 1.2.3.
+    # android-v1.2.3 publishes Android release 1.2.3 (decoupled from server v* tags).
     tags:
-      - "v[0-9]*"
+      - "android-v[0-9]*"
 
 concurrency:
   group: android-release-publish
@@ -24,7 +24,7 @@ jobs:
       - id: version
         env:
           TAG: ${{ github.ref_name }}
-        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+        run: echo "version=${TAG#android-v}" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build

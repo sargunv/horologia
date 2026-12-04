@@ -133,6 +133,13 @@ async fn health_auth_users_and_tokens_lifecycle() {
     assert_eq!(status, StatusCode::OK);
     let health: HealthResponse = parse_json(&body);
     assert_eq!(health.status, "ok");
+    assert_eq!(health.api_version, 1);
+    assert!(health.min_client_version.is_none());
+    assert!(health.capabilities.contains(&"away_periods".to_string()));
+    assert!(health.capabilities.contains(&"rules".to_string()));
+    assert!(health.capabilities.contains(&"widget".to_string()));
+    assert!(!health.capabilities.contains(&"oidc_mobile".to_string()));
+    assert!(!health.capabilities.contains(&"steward".to_string()));
     assert_eq!(health.timezone, "UTC");
 
     let (status, _, body) = app

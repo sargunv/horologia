@@ -3,6 +3,8 @@ import {
   type ApiSchemas,
   type HorologiaClient,
 } from "@horologia/api-client";
+import Constants from "expo-constants";
+import { Platform } from "react-native";
 
 export type AgentMessage = ApiSchemas["AgentMessage"];
 export type AgentProposal = ApiSchemas["AgentProposal"];
@@ -14,6 +16,7 @@ export type Area = ApiSchemas["Area"];
 export type AreaSummary = ApiSchemas["AreaSummary"];
 export type AuthStatus = ApiSchemas["AuthStatus"];
 export type AwayPeriod = ApiSchemas["AwayPeriod"];
+export type HealthResponse = ApiSchemas["HealthResponse"];
 export type HouseholdSettings = ApiSchemas["HouseholdSettings"];
 export type MobileOidcExchangeResponse =
   ApiSchemas["MobileOidcExchangeResponse"];
@@ -41,15 +44,32 @@ export function normalizeServerUrl(raw: string): string {
   return `https://${trimmed}`;
 }
 
+function clientHeaderValue(): string {
+  const version = Constants.expoConfig?.version ?? "0.0.0-dev";
+  return `horologia-mobile/${version} (${Platform.OS})`;
+}
+
+/**
+ * Creates a typed client for `/api/v1`.
+ *
+ * NOTE (v0 epoch): Breaking API changes are fine during v0 to keep things
+ * clean — do not add backwards-compatibility fallbacks or legacy field shims
+ * yet. `X-Horologia-Client` and `HealthResponse` (`apiVersion`,
+ * `minClientVersion`, `capabilities`) are scaffolding for a future v1.0 store
+ * release.
+ */
 export function createMobileApiClient(
   serverUrl: string,
   token: string | null,
 ): HorologiaClient {
   const baseUrl = `${normalizeServerUrl(serverUrl)}/api/v1`;
-  return createHorologiaClient({
-    baseUrl,
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-  });
+  const headers: Record<string, string> = {
+    "X-Horologia-Client": clientHeaderValue(),
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  return createHorologiaClient({ baseUrl, headers });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
