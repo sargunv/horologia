@@ -24,6 +24,10 @@ pub struct Config {
     #[arg(long, env = "HOROLOGIA_WEB_DIR")]
     pub web_dir: Option<PathBuf>,
 
+    /// Optional public base URL (e.g. https://horologia.example.com)
+    #[arg(long, env = "HOROLOGIA_PUBLIC_URL")]
+    pub public_url: Option<String>,
+
     /// Optional OIDC issuer URL (e.g. https://auth.example.com)
     #[arg(long, env = "HOROLOGIA_OIDC_ISSUER")]
     pub oidc_issuer: Option<String>,
@@ -36,9 +40,31 @@ pub struct Config {
     #[arg(long, env = "HOROLOGIA_OIDC_CLIENT_SECRET")]
     pub oidc_client_secret: Option<String>,
 
-    /// Optional OIDC callback redirect URL (e.g. https://horologia.example.com/api/v1/auth/oidc/callback)
+    /// Optional OIDC callback redirect URL (defaults to `{public_url}/app/auth/oidc/callback`)
     #[arg(long, env = "HOROLOGIA_OIDC_REDIRECT_URL")]
     pub oidc_redirect_url: Option<String>,
+
+    /// Display label for the OIDC provider button (e.g. Authelia)
+    #[arg(long, env = "HOROLOGIA_OIDC_LABEL", default_value = "SSO")]
+    pub oidc_label: String,
+
+    /// Automatically redirect unauthenticated browsers to OIDC login
+    #[arg(
+        long,
+        env = "HOROLOGIA_OIDC_AUTO_REDIRECT",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    pub oidc_auto_redirect: bool,
+
+    /// Allow local username/password authentication and initial password setup
+    #[arg(
+        long,
+        env = "HOROLOGIA_PASSWORD_AUTH_ENABLED",
+        default_value_t = true,
+        action = clap::ArgAction::Set
+    )]
+    pub password_auth_enabled: bool,
 }
 
 impl Config {
@@ -47,11 +73,22 @@ impl Config {
         normalize_db_url(&self.db)
     }
 
+    /// Whether session cookies should carry the `Secure` attribute.
+    pub fn secure_cookies(&self) -> bool {
+        self.public_url
+            .as_deref()
+            .map(|u| u.trim().starts_with("https://"))
+            .unwrap_or(false)
+    }
+
     /// Builds an [`OidcConfig`] when all required OIDC parameters are present and non-empty.
     pub fn oidc_config(&self) -> Option<OidcConfig> {
         let issuer_url = non_empty(self.oidc_issuer.as_deref())?;
         let client_id = non_empty(self.oidc_client_id.as_deref())?;
-        let redirect_url = non_empty(self.oidc_redirect_url.as_deref())?;
+        let redirect_url = non_empty(self.oidc_redirect_url.as_deref()).or_else(|| {
+            non_empty(self.public_url.as_deref())
+                .map(|base| format!("{}/app/auth/oidc/callback", base.trim_end_matches('/')))
+        })?;
         let client_secret = non_empty(self.oidc_client_secret.as_deref());
 
         Some(OidcConfig {

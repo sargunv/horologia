@@ -731,6 +731,7 @@ function AppearanceAndSessionSection() {
       await api.POST("/auth/logout");
     },
     onSuccess: async () => {
+      window.history.replaceState(null, "", "/?logged_out=1");
       await queryClient.invalidateQueries({ queryKey: queryKeys.authStatus });
       queryClient.clear();
     },

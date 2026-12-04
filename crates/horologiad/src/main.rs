@@ -42,6 +42,12 @@ async fn main() -> Result<()> {
 
     let state = AppState::new(store)
         .with_oidc(oidc)
+        .with_auth_policy(
+            config.oidc_label.clone(),
+            config.oidc_auto_redirect,
+            config.password_auth_enabled,
+            config.secure_cookies(),
+        )
         .with_web_dir(config.web_dir.clone());
 
     let scheduler_handle = spawn_day_tick_scheduler(state.clone());

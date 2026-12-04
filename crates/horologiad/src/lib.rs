@@ -22,6 +22,10 @@ pub fn build_router(state: AppState) -> Router {
 
     let mut router = Router::new()
         .nest("/api/v1", routes::v1_router())
+        .route(
+            "/app/auth/oidc/callback",
+            axum::routing::get(routes::auth::oidc_callback),
+        )
         .route("/api", axum::routing::any(routes::api_not_found))
         .route("/api/{*rest}", axum::routing::any(routes::api_not_found));
 

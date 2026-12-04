@@ -22,6 +22,9 @@ pub struct AuthStatusResponse {
     pub authenticated: bool,
     pub setup_required: bool,
     pub oidc_enabled: bool,
+    pub oidc_auto_redirect: bool,
+    pub oidc_label: String,
+    pub password_auth_enabled: bool,
     pub user: Option<User>,
 }
 
@@ -63,10 +66,14 @@ pub async fn status(
     OptionalAuthUser(user): OptionalAuthUser,
 ) -> AppResult<Json<AuthStatusResponse>> {
     let user_count = state.store.count_users().await?;
+    let oidc_enabled = state.oidc.is_some();
     Ok(Json(AuthStatusResponse {
         authenticated: user.is_some(),
-        setup_required: user_count == 0,
-        oidc_enabled: state.oidc.is_some(),
+        setup_required: user_count == 0 && state.password_auth_enabled && !oidc_enabled,
+        oidc_enabled,
+        oidc_auto_redirect: oidc_enabled && state.oidc_auto_redirect,
+        oidc_label: state.oidc_label.clone(),
+        password_auth_enabled: state.password_auth_enabled,
         user,
     }))
 }
@@ -75,6 +82,12 @@ pub async fn setup(
     State(state): State<AppState>,
     AppJson(req): AppJson<SetupRequest>,
 ) -> AppResult<Response> {
+    if !state.password_auth_enabled {
+        return Err(AppError::forbidden(
+            "password_auth_disabled",
+            "Local password authentication is disabled on this server",
+        ));
+    }
     if state.store.count_users().await? > 0 {
         return Err(AppError::conflict(
             "setup_already_completed",
@@ -135,6 +148,12 @@ pub async fn login(
     State(state): State<AppState>,
     AppJson(req): AppJson<LoginRequest>,
 ) -> AppResult<Response> {
+    if !state.password_auth_enabled {
+        return Err(AppError::forbidden(
+            "password_auth_disabled",
+            "Local password authentication is disabled on this server",
+        ));
+    }
     let username = req.username.trim();
     if username.is_empty() || req.password.is_empty() {
         return Err(AppError::unauthorized(
@@ -186,7 +205,7 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppRes
 
     Ok((
         StatusCode::NO_CONTENT,
-        [(SET_COOKIE, clear_session_cookie())],
+        [(SET_COOKIE, clear_session_cookie(state.secure_cookies))],
     )
         .into_response())
 }

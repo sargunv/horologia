@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Clock, KeyRound, Moon, Sun, Monitor } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import {
   api,
@@ -47,7 +47,12 @@ export function AuthGate({ status }: { status: AuthStatus }) {
           {status.setupRequired ? (
             <SetupForm />
           ) : (
-            <SignInForm oidcEnabled={status.oidcEnabled} />
+            <SignInForm
+              oidcEnabled={status.oidcEnabled}
+              oidcAutoRedirect={status.oidcAutoRedirect}
+              oidcLabel={status.oidcLabel}
+              passwordAuthEnabled={status.passwordAuthEnabled}
+            />
           )}
         </div>
       </main>
@@ -217,10 +222,27 @@ function SetupForm() {
   );
 }
 
-function SignInForm({ oidcEnabled }: { oidcEnabled: boolean }) {
+function SignInForm({
+  oidcEnabled,
+  oidcAutoRedirect,
+  oidcLabel,
+  passwordAuthEnabled,
+}: {
+  oidcEnabled: boolean;
+  oidcAutoRedirect: boolean;
+  oidcLabel: string;
+  passwordAuthEnabled: boolean;
+}) {
   const queryClient = useQueryClient();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+
+  useEffect(() => {
+    if (!oidcEnabled || !oidcAutoRedirect) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("logged_out") || params.has("error")) return;
+    window.location.replace("/api/v1/auth/oidc/login");
+  }, [oidcEnabled, oidcAutoRedirect]);
 
   const loginMutation = useMutation({
     mutationFn: async () => {
@@ -253,59 +275,63 @@ function SignInForm({ oidcEnabled }: { oidcEnabled: boolean }) {
         <div className="mt-6">
           <a
             href="/api/v1/auth/oidc/login"
-            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border-strong bg-subtle px-4 text-sm font-medium text-ink transition-colors hover:bg-hover"
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border-strong bg-accent px-4 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
           >
-            <KeyRound className="h-4 w-4 text-accent" />
-            Sign in with SSO
+            <KeyRound className="h-4 w-4" />
+            Sign in with {oidcLabel || "SSO"}
           </a>
-          <div className="my-5 flex items-center gap-3 text-xs text-ink-faint">
-            <span className="h-px flex-1 bg-border" />
-            <span>or use a local account</span>
-            <span className="h-px flex-1 bg-border" />
-          </div>
+          {passwordAuthEnabled && (
+            <div className="my-5 flex items-center gap-3 text-xs text-ink-faint">
+              <span className="h-px flex-1 bg-border" />
+              <span>or use a local account</span>
+              <span className="h-px flex-1 bg-border" />
+            </div>
+          )}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-4">
-        <Field label="Username" htmlFor="login-username">
-          <Input
-            id="login-username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            autoComplete="username"
-            required
-          />
-        </Field>
-        <Field label="Password" htmlFor="login-password">
-          <Input
-            id="login-password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            required
-          />
-        </Field>
+      {passwordAuthEnabled && (
+        <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-4">
+          <Field label="Username" htmlFor="login-username">
+            <Input
+              id="login-username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="username"
+              required
+            />
+          </Field>
+          <Field label="Password" htmlFor="login-password">
+            <Input
+              id="login-password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              required
+            />
+          </Field>
 
-        {loginMutation.error && (
-          <p
-            role="alert"
-            className="rounded-xl border border-terracotta/30 bg-terracotta-soft px-3 py-2 text-xs text-terracotta"
+          {loginMutation.error && (
+            <p
+              role="alert"
+              className="rounded-xl border border-terracotta/30 bg-terracotta-soft px-3 py-2 text-xs text-terracotta"
+            >
+              {getErrorMessage(loginMutation.error)}
+            </p>
+          )}
+
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            disabled={loginMutation.isPending}
+            className="mt-1 w-full"
           >
-            {getErrorMessage(loginMutation.error)}
-          </p>
-        )}
-
-        <Button
-          type="submit"
-          variant="primary"
-          size="lg"
-          disabled={loginMutation.isPending}
-          className="mt-1 w-full"
-        >
-          {loginMutation.isPending ? "Signing in…" : "Sign in"}
-        </Button>
-      </form>
+            {loginMutation.isPending ? "Signing in…" : "Sign in"}
+          </Button>
+        </form>
+      )}
     </div>
   );
 }

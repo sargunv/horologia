@@ -14,6 +14,10 @@ use crate::oidc::OidcService;
 pub struct AppState {
     pub store: Store,
     pub oidc: Option<Arc<OidcService>>,
+    pub oidc_label: String,
+    pub oidc_auto_redirect: bool,
+    pub password_auth_enabled: bool,
+    pub secure_cookies: bool,
     pub web_dir: Option<PathBuf>,
     pub version: String,
 }
@@ -23,6 +27,10 @@ impl AppState {
         Self {
             store,
             oidc: None,
+            oidc_label: "SSO".to_string(),
+            oidc_auto_redirect: false,
+            password_auth_enabled: true,
+            secure_cookies: false,
             web_dir: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
         }
@@ -30,6 +38,24 @@ impl AppState {
 
     pub fn with_oidc(mut self, oidc: Option<Arc<OidcService>>) -> Self {
         self.oidc = oidc;
+        self
+    }
+
+    pub fn with_auth_policy(
+        mut self,
+        oidc_label: String,
+        oidc_auto_redirect: bool,
+        password_auth_enabled: bool,
+        secure_cookies: bool,
+    ) -> Self {
+        self.oidc_label = if oidc_label.trim().is_empty() {
+            "SSO".to_string()
+        } else {
+            oidc_label.trim().to_string()
+        };
+        self.oidc_auto_redirect = oidc_auto_redirect;
+        self.password_auth_enabled = password_auth_enabled;
+        self.secure_cookies = secure_cookies;
         self
     }
 

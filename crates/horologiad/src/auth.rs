@@ -85,19 +85,26 @@ pub async fn create_session_for_user(state: &AppState, user_id: &str) -> AppResu
         .store
         .create_session(user_id, &hash, expires_at)
         .await?;
-    build_session_cookie(&token)
+    build_session_cookie(&token, state.secure_cookies)
 }
 
-pub fn build_session_cookie(token: &str) -> AppResult<HeaderValue> {
+pub fn build_session_cookie(token: &str, secure: bool) -> AppResult<HeaderValue> {
+    let secure_attr = if secure { "; Secure" } else { "" };
     let raw = format!(
-        "{SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_MAX_AGE_SECS}"
+        "{SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_MAX_AGE_SECS}{secure_attr}"
     );
     HeaderValue::from_str(&raw)
         .map_err(|err| AppError::internal(format!("Failed to build Set-Cookie header: {err}")))
 }
 
-pub fn clear_session_cookie() -> HeaderValue {
-    HeaderValue::from_static("horologia_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
+pub fn clear_session_cookie(secure: bool) -> HeaderValue {
+    if secure {
+        HeaderValue::from_static(
+            "horologia_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure",
+        )
+    } else {
+        HeaderValue::from_static("horologia_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
+    }
 }
 
 /// Extracts the `horologia_session` cookie value from HTTP request headers.

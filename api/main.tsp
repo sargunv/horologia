@@ -55,6 +55,9 @@ model AuthStatus {
   authenticated: boolean;
   setupRequired: boolean;
   oidcEnabled: boolean;
+  oidcAutoRedirect: boolean;
+  oidcLabel: string;
+  passwordAuthEnabled: boolean;
   user: User | null;
 }
 
