@@ -9,6 +9,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Sparkles,
   Trash2,
   Pencil,
   WandSparkles,
@@ -49,6 +50,7 @@ import { computeLineDiff, type DiffLine } from "../lib/diff";
 import { formatStarlark } from "../lib/format";
 import { useLspStatus } from "../lib/lsp-client";
 import { useAreas, useTasks, useUsers } from "../lib/queries";
+import { useSteward } from "../lib/steward";
 import { useToast } from "../lib/toast";
 import { Button, Kbd } from "../ui/Button";
 import { cn } from "../ui/cn";
@@ -170,6 +172,7 @@ function inferTriggerSlug(
 export function RulesPage() {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
+  const steward = useSteward();
   const rulesQuery = useQuery({
     queryKey: queryKeys.rules,
     queryFn: async () => unwrapData(await api.GET("/rules")),
@@ -564,7 +567,21 @@ export function RulesPage() {
                 times. New rules start in dry run so you can test them safely.
               </p>
             </div>
-            {newRuleMenu}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {newRuleMenu}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  steward.openWithPrompt(
+                    "Draft a Starlark automation rule for our household: ",
+                  )
+                }
+              >
+                <Sparkles className="h-3.5 w-3.5 text-sage" />
+                Draft with Steward
+              </Button>
+            </div>
           </div>
         ) : (
           <>
@@ -635,6 +652,22 @@ export function RulesPage() {
                   className="hidden md:inline-flex"
                 />
                 <div className="mx-1 hidden h-5 w-px bg-border md:block" />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    steward.openWithPrompt(
+                      activeRule
+                        ? `Help me update the "${activeRule.name}" rule (${activeRule.slug}): `
+                        : "Draft a Starlark automation rule for our household: ",
+                    )
+                  }
+                  title="Ask Steward to draft or edit this rule"
+                  className="hidden sm:inline-flex"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-sage" />
+                  <span className="hidden lg:inline">Steward</span>
+                </Button>
                 <Button
                   variant="ghost"
                   size="sm"

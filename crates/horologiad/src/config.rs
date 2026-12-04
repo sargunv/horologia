@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
+use horologia_agent::{AgentAutonomy, AgentConfig};
 
 use crate::oidc::OidcConfig;
 
@@ -74,6 +75,26 @@ pub struct Config {
         action = clap::ArgAction::Set
     )]
     pub password_auth_enabled: bool,
+
+    /// Optional OpenAI-compatible base URL for the embedded AI Steward (e.g. http://127.0.0.1:14000/v1)
+    #[arg(long, env = "HOROLOGIA_AGENT_BASE_URL")]
+    pub agent_base_url: Option<String>,
+
+    /// Optional API key for the embedded AI Steward
+    #[arg(long, env = "HOROLOGIA_AGENT_API_KEY")]
+    pub agent_api_key: Option<String>,
+
+    /// Default model name for the embedded AI Steward
+    #[arg(long, env = "HOROLOGIA_AGENT_MODEL")]
+    pub agent_model: Option<String>,
+
+    /// Optional lightweight model for auto-generating Steward session titles
+    #[arg(long, env = "HOROLOGIA_AGENT_TITLE_MODEL")]
+    pub agent_title_model: Option<String>,
+
+    /// Steward mutation mode: "propose" (default, approval cards) or "direct" (apply immediately)
+    #[arg(long, env = "HOROLOGIA_AGENT_AUTONOMY", default_value = "propose")]
+    pub agent_autonomy: String,
 }
 
 impl Config {
@@ -106,6 +127,26 @@ impl Config {
             client_id,
             client_secret,
             redirect_url,
+        })
+    }
+
+    /// Builds an [`AgentConfig`] when base URL, API key, and default model are configured.
+    pub fn agent_config(&self) -> Option<AgentConfig> {
+        let base_url = non_empty(self.agent_base_url.as_deref())?;
+        let api_key = non_empty(self.agent_api_key.as_deref())?;
+        let model = non_empty(self.agent_model.as_deref())?;
+        let title_model = non_empty(self.agent_title_model.as_deref());
+        let autonomy = match self.agent_autonomy.trim().to_ascii_lowercase().as_str() {
+            "direct" => AgentAutonomy::Direct,
+            _ => AgentAutonomy::Propose,
+        };
+        Some(AgentConfig {
+            base_url,
+            api_key,
+            model,
+            title_model,
+            autonomy,
+            max_turns: 10,
         })
     }
 }

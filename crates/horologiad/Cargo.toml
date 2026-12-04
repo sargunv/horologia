@@ -16,6 +16,7 @@ chrono-tz.workspace = true
 clap.workspace = true
 futures-util.workspace = true
 hex.workspace = true
+horologia-agent.workspace = true
 horologia-core.workspace = true
 horologia-starlark.workspace = true
 horologia-store.workspace = true

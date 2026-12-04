@@ -40,6 +40,15 @@ async fn main() -> Result<()> {
         }
     }
 
+    let agent_config = config.agent_config();
+    if let Some(ref cfg) = agent_config {
+        info!(
+            model = %cfg.model,
+            autonomy = ?cfg.autonomy,
+            "Embedded AI Steward enabled"
+        );
+    }
+
     let state = AppState::new(store)
         .with_oidc(oidc)
         .with_oidc_auto_register(config.oidc_auto_register)
@@ -50,7 +59,8 @@ async fn main() -> Result<()> {
             config.password_auth_enabled,
             config.secure_cookies(),
         )
-        .with_web_dir(config.web_dir.clone());
+        .with_web_dir(config.web_dir.clone())
+        .with_agent_config(agent_config);
 
     let scheduler_handle = spawn_day_tick_scheduler(state.clone());
 

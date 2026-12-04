@@ -88,3 +88,44 @@ export function useTaskEvents(taskId: string | undefined, limit = 8) {
     enabled: taskId !== undefined,
   });
 }
+
+export function useAgentStatus(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.agentStatus,
+    queryFn: async () => unwrapData(await api.GET("/agent/status")),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function useAgentModels(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.agentModels,
+    queryFn: async () => unwrapData(await api.GET("/agent/models")),
+    enabled,
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useAgentSessions(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.agentSessions,
+    queryFn: async () => unwrapData(await api.GET("/agent/sessions")),
+    enabled,
+  });
+}
+
+export function useAgentSession(sessionId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.agentSession(sessionId ?? "__none__"),
+    queryFn: async () => {
+      if (!sessionId) throw new Error("No session selected");
+      return unwrapData(
+        await api.GET("/agent/sessions/{id}", {
+          params: { path: { id: sessionId } },
+        }),
+      );
+    },
+    enabled: enabled && sessionId !== null,
+  });
+}

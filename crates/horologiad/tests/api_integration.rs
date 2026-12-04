@@ -2842,6 +2842,11 @@ async fn sol_loop_r3_edge_cases() {
         oidc_auto_redirect: false,
         oidc_auto_register: true,
         password_auth_enabled: true,
+        agent_base_url: None,
+        agent_api_key: None,
+        agent_model: None,
+        agent_title_model: None,
+        agent_autonomy: "propose".to_string(),
     };
     assert!(cfg_https_oidc.secure_cookies());
 
@@ -3089,6 +3094,11 @@ def on_complete(ctx, event):
         oidc_auto_redirect: false,
         oidc_auto_register: true,
         password_auth_enabled: true,
+        agent_base_url: None,
+        agent_api_key: None,
+        agent_model: None,
+        agent_title_model: None,
+        agent_autonomy: "propose".to_string(),
     };
     assert!(!cfg_oidc_disabled.secure_cookies());
 
@@ -3515,4 +3525,466 @@ def on_complete(ctx, event):
     );
     assert_eq!(tz_target_after.projection.next_due_at, None);
     assert_eq!(tz_target_after.projection.reason, "Today");
+}
+
+#[tokio::test]
+async fn embedded_steward_sessions_tools_and_proposals() {
+    use horologia_agent::{
+        AgentAutonomy, AgentConfig, ListEventsArgs, ListTasksArgs, ProposeAwayPeriodArgs,
+        ProposeCreateTaskArgs, ProposeRuleArgs, ProposeUpdateTasksArgs, StewardBackend,
+        TaskUpdateSpec,
+    };
+    use horologia_store::{AgentProposalRecord, AgentProposalStatus};
+
+    // 1. Disabled by default
+    let app = TestApp::new().await;
+    let (admin, cookie) = app.setup_admin().await;
+
+    // Unauthenticated requests are rejected
+    let (status, _, _) = app
+        .json_request(Method::GET, "/api/v1/agent/status", None, None, None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, _, body) = app
+        .json_request(
+            Method::GET,
+            "/api/v1/agent/status",
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let st: Value = parse_json(&body);
+    assert_eq!(st["enabled"], false);
+    assert_eq!(st["model"], Value::Null);
+    assert_eq!(st["autonomy"], "propose");
+
+    // 2. Enabled status when AgentConfig is configured
+    let store = Store::connect_in_memory().await.unwrap();
+    let enabled_state = AppState::new(store).with_agent_config(Some(AgentConfig {
+        base_url: "http://127.0.0.1:1/v1".to_string(),
+        api_key: "test-key".to_string(),
+        model: "test-model".to_string(),
+        title_model: None,
+        autonomy: AgentAutonomy::Propose,
+        max_turns: 4,
+    }));
+    let enabled_app = TestApp {
+        state: enabled_state.clone(),
+        router: build_router(enabled_state),
+    };
+    let (admin2, cookie2) = enabled_app.setup_admin().await;
+
+    let (status, _, body) = enabled_app
+        .json_request(
+            Method::GET,
+            "/api/v1/agent/status",
+            Some(&cookie2),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let st2: Value = parse_json(&body);
+    assert_eq!(st2["enabled"], true);
+    assert_eq!(st2["model"], "test-model");
+    assert_eq!(st2["autonomy"], "propose");
+
+    // 3. Session CRUD (create, list, get, rename, delete)
+    let (status, _, body) = enabled_app
+        .json_request(
+            Method::POST,
+            "/api/v1/agent/sessions",
+            Some(&cookie2),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let session: Value = parse_json(&body);
+    let session_id = session["id"].as_str().unwrap().to_string();
+    assert_eq!(session["title"], "New conversation");
+    assert_eq!(session["running"], false);
+
+    let (status, _, body) = enabled_app
+        .json_request(
+            Method::PATCH,
+            &format!("/api/v1/agent/sessions/{session_id}"),
+            Some(&cookie2),
+            None,
+            Some(json!({ "title": "Yard & Laundry Rules" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let renamed: Value = parse_json(&body);
+    assert_eq!(renamed["title"], "Yard & Laundry Rules");
+
+    // Seed an area & tasks to exercise StewardBackend read + proposal tools
+    let (status, _, body) = enabled_app
+        .json_request(
+            Method::POST,
+            "/api/v1/areas",
+            Some(&cookie2),
+            None,
+            Some(json!({ "name": "Yard" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let yard: Area = parse_json(&body);
+
+    let (status, _, body) = enabled_app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&cookie2),
+            None,
+            Some(json!({
+                "title": "Mow lawn",
+                "areaId": yard.id,
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 7, "unit": "days" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let mow: TaskWithProjection = parse_json(&body);
+
+    // 4. Read tools grounded in live store
+    let overview = enabled_app.state.get_household_overview().await.unwrap();
+    assert_eq!(overview["householdName"], "Maple House");
+    assert_eq!(overview["totalActiveTasks"], 1);
+
+    let listed = enabled_app
+        .state
+        .list_tasks(ListTasksArgs {
+            area: Some("Yard".to_string()),
+            bucket: None,
+            search: None,
+            include_archived: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["tasks"][0]["slug"], mow.task.slug);
+
+    let events = enabled_app
+        .state
+        .list_task_events(ListEventsArgs {
+            task: Some(mow.task.slug.clone()),
+            limit: Some(10),
+        })
+        .await
+        .unwrap();
+    assert_eq!(events["count"], 1);
+
+    // 5. Propose creating a task -> pending -> approve via HTTP -> double approve returns 409
+    let create_prop = enabled_app
+        .state
+        .propose_create_task(
+            session_id.clone(),
+            admin2.id.clone(),
+            AgentAutonomy::Propose,
+            ProposeCreateTaskArgs {
+                title: "Trim hedges".to_string(),
+                notes: Some("Front yard".to_string()),
+                area: Some("Yard".to_string()),
+                ownership: Some(json!({ "kind": "fixed", "userId": "alice" })),
+                schedule: json!({
+                    "kind": "after_completion",
+                    "interval": { "count": 30, "unit": "days" }
+                }),
+                modifiers: None,
+                paused: None,
+                summary: Some("Monthly hedge trim".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_prop.status, AgentProposalStatus::Pending);
+
+    // Verify task is NOT created before approval
+    assert_eq!(
+        enabled_app
+            .state
+            .store
+            .list_tasks(false)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let (status, _, body) = enabled_app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/agent/proposals/{}/approve", create_prop.id),
+            Some(&cookie2),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let approved_create: AgentProposalRecord = parse_json(&body);
+    assert_eq!(approved_create.status, AgentProposalStatus::Applied);
+    assert!(
+        approved_create
+            .result_summary
+            .as_deref()
+            .unwrap_or("")
+            .contains("Trim hedges")
+    );
+    assert_eq!(
+        enabled_app
+            .state
+            .store
+            .list_tasks(false)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Second approve must fail with 409 Conflict (atomic double-apply protection)
+    let (status, _, _) = enabled_app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/agent/proposals/{}/approve", create_prop.id),
+            Some(&cookie2),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // 6. Propose bulk task update (season Apr-Oct) -> approve
+    let bulk_prop = enabled_app
+        .state
+        .propose_update_tasks(
+            session_id.clone(),
+            admin2.id.clone(),
+            AgentAutonomy::Propose,
+            ProposeUpdateTasksArgs {
+                title: "Set Apr-Oct season on Yard tasks".to_string(),
+                summary: "Active April through October".to_string(),
+                updates: vec![
+                    TaskUpdateSpec {
+                        task: mow.task.slug.clone(),
+                        title: None,
+                        notes: None,
+                        area: None,
+                        ownership: None,
+                        schedule: None,
+                        modifiers: Some(json!({
+                            "season": {
+                                "start": { "month": 4, "day": 1 },
+                                "end": { "month": 10, "day": 31 }
+                            }
+                        })),
+                        paused: None,
+                    },
+                    TaskUpdateSpec {
+                        task: "trim-hedges".to_string(),
+                        title: None,
+                        notes: None,
+                        area: None,
+                        ownership: None,
+                        schedule: None,
+                        modifiers: Some(json!({
+                            "season": {
+                                "start": { "month": 4, "day": 1 },
+                                "end": { "month": 10, "day": 31 }
+                            }
+                        })),
+                        paused: None,
+                    },
+                ],
+            },
+        )
+        .await
+        .unwrap();
+
+    let (status, _, _) = enabled_app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/agent/proposals/{}/approve", bulk_prop.id),
+            Some(&cookie2),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let updated_mow = enabled_app
+        .state
+        .store
+        .get_task(&mow.task.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(updated_mow.modifiers.season.is_some());
+
+    // 7. Propose away period -> dismiss -> approve returns 409
+    let away_prop = enabled_app
+        .state
+        .propose_away_period(
+            session_id.clone(),
+            admin2.id.clone(),
+            AgentAutonomy::Propose,
+            ProposeAwayPeriodArgs {
+                label: "Spring Break".to_string(),
+                start_date: "2027-03-10".to_string(),
+                end_date: "2027-03-18".to_string(),
+                summary: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let (status, _, body) = enabled_app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/agent/proposals/{}/dismiss", away_prop.id),
+            Some(&cookie2),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let dismissed_away: AgentProposalRecord = parse_json(&body);
+    assert_eq!(dismissed_away.status, AgentProposalStatus::Dismissed);
+    assert!(
+        enabled_app
+            .state
+            .store
+            .list_away_periods()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let (status, _, _) = enabled_app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/agent/proposals/{}/approve", away_prop.id),
+            Some(&cookie2),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // 8. Propose rule rejects invalid Starlark before persisting
+    let bad_rule = enabled_app
+        .state
+        .propose_rule(
+            session_id.clone(),
+            admin2.id.clone(),
+            AgentAutonomy::Propose,
+            ProposeRuleArgs {
+                rule_id: None,
+                name: "Broken".to_string(),
+                description: None,
+                mode: None,
+                source: "def on_complete(:\n  pass".to_string(),
+                summary: "Broken".to_string(),
+                simulate_trigger_kind: None,
+                simulate_trigger_task: None,
+            },
+        )
+        .await;
+    assert!(bad_rule.is_err());
+
+    // Valid rule runs 60-day simulation and applies cleanly on approval
+    let good_rule = enabled_app
+        .state
+        .propose_rule(
+            session_id.clone(),
+            admin2.id.clone(),
+            AgentAutonomy::Propose,
+            ProposeRuleArgs {
+                rule_id: None,
+                name: "Follow-up trim".to_string(),
+                description: Some("Schedule hedge trim after mowing".to_string()),
+                mode: Some("enabled".to_string()),
+                source: format!(
+                    "def on_complete(ctx, event):\n    if event.task.slug != \"{}\":\n        return []\n    return [schedule_task(task=\"trim-hedges\", due_at=ctx.today(), reason=\"after mow\")]\n",
+                    mow.task.slug
+                ),
+                summary: "Schedule trim-hedges after mowing".to_string(),
+                simulate_trigger_kind: Some("completed".to_string()),
+                simulate_trigger_task: Some(mow.task.slug.clone()),
+            },
+        )
+        .await
+        .unwrap();
+    let preview = good_rule.preview.as_ref().unwrap();
+    assert_eq!(preview["simulationDays"], 60);
+    assert_eq!(preview["simulationActionCount"], 1);
+
+    let (status, _, _) = enabled_app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/agent/proposals/{}/approve", good_rule.id),
+            Some(&cookie2),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let rules = enabled_app.state.store.list_rules().await.unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].name, "Follow-up trim");
+
+    // 9. Direct autonomy mode applies away period immediately without needing approval
+    let direct_away = enabled_app
+        .state
+        .propose_away_period(
+            session_id.clone(),
+            admin2.id.clone(),
+            AgentAutonomy::Direct,
+            ProposeAwayPeriodArgs {
+                label: "Summer Trip".to_string(),
+                start_date: "2027-07-01".to_string(),
+                end_date: "2027-07-10".to_string(),
+                summary: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(direct_away.status, AgentProposalStatus::Applied);
+    assert_eq!(
+        enabled_app
+            .state
+            .store
+            .list_away_periods()
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 10. Delete session cascades messages and proposals
+    let (status, _, _) = enabled_app
+        .json_request(
+            Method::DELETE,
+            &format!("/api/v1/agent/sessions/{session_id}"),
+            Some(&cookie2),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        enabled_app
+            .state
+            .store
+            .get_agent_session(&session_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let _ = admin;
 }

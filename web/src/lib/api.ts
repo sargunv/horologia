@@ -5,6 +5,19 @@ export const api = createHorologiaClient({
   credentials: "include",
 });
 
+export type ActiveAgentRun = ApiSchemas["ActiveAgentRun"];
+export type ActiveToolCall = ApiSchemas["ActiveToolCall"];
+export type ActiveToolStatus = ApiSchemas["ActiveToolStatus"];
+export type AgentAutonomy = ApiSchemas["AgentAutonomy"];
+export type AgentMessage = ApiSchemas["AgentMessage"];
+export type AgentMessagePart = ApiSchemas["AgentMessagePart"];
+export type AgentModelsResponse = ApiSchemas["AgentModelsResponse"];
+export type AgentProposal = ApiSchemas["AgentProposal"];
+export type AgentProposalStatus = ApiSchemas["AgentProposalStatus"];
+export type AgentSessionDetail = ApiSchemas["AgentSessionDetail"];
+export type AgentSessionSummary = ApiSchemas["AgentSessionSummary"];
+export type AgentStatus = ApiSchemas["AgentStatus"];
+export type AgentToolCallRecord = ApiSchemas["AgentToolCallRecord"];
 export type ApiError = ApiSchemas["ApiError"];
 export type ApiToken = ApiSchemas["ApiToken"];
 export type Area = ApiSchemas["Area"];
@@ -160,4 +173,8 @@ export const queryKeys = {
   ruleRevisions: (ruleId: string) => ["rules", ruleId, "revisions"] as const,
   ruleRuns: (ruleId: string) => ["rules", ruleId, "runs"] as const,
   tokens: ["tokens"] as const,
+  agentStatus: ["agent", "status"] as const,
+  agentModels: ["agent", "models"] as const,
+  agentSessions: ["agent", "sessions"] as const,
+  agentSession: (id: string) => ["agent", "sessions", id] as const,
 };

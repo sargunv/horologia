@@ -16,21 +16,24 @@ import {
   Palmtree,
   Plus,
   Settings,
+  Sparkles,
   Sun,
   SunMedium,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { AreaSummary } from "../lib/api";
 import { formatPlainDate, isAwayPeriodActive } from "../lib/dates";
 import {
+  useAgentSessions,
   useAreas,
   useAuthStatus,
   useAwayPeriods,
   useHousehold,
   useTasks,
 } from "../lib/queries";
+import { StewardProvider, useSteward } from "../lib/steward";
 import { useTheme } from "../lib/theme";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useInspector } from "../lib/view";
@@ -48,6 +51,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { AreaDialog, AreaGlyph } from "./AreaDialog";
 import { AuthGate } from "./AuthGate";
 import { BrandMark } from "./BrandMark";
+import { StewardDrawer } from "./StewardDrawer";
 import { TaskInspector } from "./TaskInspector";
 
 function useThemeToggle() {
@@ -186,6 +190,13 @@ function Sidebar({
   );
   const [addingArea, setAddingArea] = useState(false);
   const { preference, cycleTheme, Icon: ThemeIcon } = useThemeToggle();
+  const steward = useSteward();
+  const inspector = useInspector();
+  const agentSessions = useAgentSessions(true).data ?? [];
+  const pendingProposals = agentSessions.reduce(
+    (sum, s) => sum + s.pendingProposalCount,
+    0,
+  );
 
   return (
     <aside className="sticky top-0 hidden h-dvh w-[220px] shrink-0 flex-col border-r border-border bg-rail md:flex">
@@ -276,6 +287,32 @@ function Sidebar({
             pathname={pathname}
           />
           <NavItem to="/rules" label="Rules" icon={Code2} pathname={pathname} />
+          <button
+            type="button"
+            onClick={() => {
+              if (!steward.open) inspector.close();
+              steward.toggle();
+            }}
+            className={cn(
+              "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
+              steward.open
+                ? "bg-hover font-medium text-ink"
+                : "text-ink-muted hover:bg-hover/60 hover:text-ink",
+            )}
+          >
+            <Sparkles
+              className={cn(
+                "h-4 w-4 shrink-0",
+                steward.open ? "text-sage" : "text-ink-faint",
+              )}
+            />
+            <span className="flex-1 truncate text-left">Steward</span>
+            {pendingProposals > 0 && (
+              <span className="text-xs font-medium text-ochre tabular-nums">
+                {pendingProposals}
+              </span>
+            )}
+          </button>
         </div>
       </nav>
 
@@ -373,9 +410,10 @@ function MobileTabBar({
 }) {
   const counts = useNavCounts();
   const { preference, cycleTheme, Icon: ThemeIcon } = useThemeToggle();
-  const moreActive = ["/history", "/rules", "/settings"].some((p) =>
-    isActive(pathname, p),
-  );
+  const steward = useSteward();
+  const moreActive =
+    steward.open ||
+    ["/history", "/rules", "/settings"].some((p) => isActive(pathname, p));
   return (
     <nav
       aria-label="Primary"
@@ -417,6 +455,12 @@ function MobileTabBar({
           More
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="end" className="min-w-48">
+          <DropdownMenuItem onSelect={() => steward.setOpen(true)}>
+            <span className="flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 text-sage" />
+              Steward
+            </span>
+          </DropdownMenuItem>
           <MoreLink to="/history" icon={History} label="History" />
           <MoreLink to="/rules" icon={Code2} label="Rules" />
           <MoreLink to="/settings" icon={Settings} label="Settings" />
@@ -484,8 +528,9 @@ function CenteredMessage({ children }: { children: ReactNode }) {
 function InspectorHost() {
   const { task, edit } = useSearch({ strict: false });
   const inspector = useInspector();
+  const steward = useSteward();
   const wide = useMediaQuery("(min-width: 1024px)");
-  if (!task) return null;
+  if (!task || (wide && steward.open)) return null;
   const content = (
     <TaskInspector
       taskId={task}
@@ -506,6 +551,42 @@ function InspectorHost() {
   return (
     <Dialog open onOpenChange={(open) => !open && inspector.close()}>
       <DrawerContent title="Task details">{content}</DrawerContent>
+    </Dialog>
+  );
+}
+
+/** Hosts the optional AI Steward drawer: a 440px split pane at ≥1024px, a sheet below. */
+function StewardHost() {
+  const steward = useSteward();
+  const wide = useMediaQuery("(min-width: 1024px)");
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        steward.toggle();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [steward]);
+
+  if (!steward.open) return null;
+
+  const content = <StewardDrawer onClose={() => steward.setOpen(false)} />;
+  if (wide) {
+    return (
+      <aside
+        aria-label="AI Steward"
+        className="sticky top-0 h-dvh w-[440px] shrink-0 border-l border-border bg-surface"
+      >
+        {content}
+      </aside>
+    );
+  }
+  return (
+    <Dialog open onOpenChange={steward.setOpen}>
+      <DrawerContent title="Steward">{content}</DrawerContent>
     </Dialog>
   );
 }
@@ -568,20 +649,23 @@ export function AppShell() {
     : null;
 
   return (
-    <div className="flex min-h-dvh w-full max-w-full overflow-x-clip">
-      <Sidebar
-        pathname={pathname}
-        householdName={householdName}
-        awayLabel={awayLabel}
-        user={user}
-      />
-      <div className="flex min-w-0 flex-1">
-        <main className="min-w-0 max-w-full flex-1 pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0">
-          <Outlet />
-        </main>
-        <InspectorHost />
+    <StewardProvider>
+      <div className="flex min-h-dvh w-full max-w-full overflow-x-clip">
+        <Sidebar
+          pathname={pathname}
+          householdName={householdName}
+          awayLabel={awayLabel}
+          user={user}
+        />
+        <div className="flex min-w-0 flex-1">
+          <main className="min-w-0 max-w-full flex-1 pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0">
+            <Outlet />
+          </main>
+          <InspectorHost />
+          <StewardHost />
+        </div>
+        <MobileTabBar pathname={pathname} awayLabel={awayLabel} />
       </div>
-      <MobileTabBar pathname={pathname} awayLabel={awayLabel} />
-    </div>
+    </StewardProvider>
   );
 }

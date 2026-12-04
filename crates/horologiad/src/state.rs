@@ -3,9 +3,11 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use chrono_tz::Tz;
+use horologia_agent::AgentConfig;
 use horologia_core::HouseholdSettings;
 use horologia_store::Store;
 
+use crate::agent_runs::AgentRunRegistry;
 use crate::error::AppResult;
 use crate::oidc::OidcService;
 
@@ -22,6 +24,8 @@ pub struct AppState {
     pub public_origin: Option<String>,
     pub web_dir: Option<PathBuf>,
     pub version: String,
+    pub agent_config: Option<AgentConfig>,
+    pub agent_runs: Arc<AgentRunRegistry>,
 }
 
 impl AppState {
@@ -37,7 +41,14 @@ impl AppState {
             public_origin: None,
             web_dir: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
+            agent_config: None,
+            agent_runs: Arc::new(AgentRunRegistry::new()),
         }
+    }
+
+    pub fn with_agent_config(mut self, agent_config: Option<AgentConfig>) -> Self {
+        self.agent_config = agent_config;
+        self
     }
 
     pub fn with_public_url(mut self, public_url: Option<&str>) -> Self {

@@ -3,6 +3,8 @@
 pub mod error;
 pub mod types;
 
+mod agent;
+
 use std::str::FromStr;
 use std::time::Duration;
 

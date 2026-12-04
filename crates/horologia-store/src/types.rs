@@ -1,5 +1,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use horologia_core::{Ownership, RuleMode, Schedule, TaskEventKind, TaskModifiers, User};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Full stored user row including auth credentials (never exposed directly over the API).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,4 +159,119 @@ pub struct PendingRuleRun {
     pub actions_json: String,
     pub cascade_guard_json: String,
     pub occurred_at: DateTime<Utc>,
+}
+
+// -----------------------------------------------------------------------------
+// Embedded AI Steward Types
+// -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolPartStatus {
+    Running,
+    Ok,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentToolCallRecord {
+    pub tool: String,
+    pub arguments: Value,
+    pub result: String,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentMessagePart {
+    Reasoning {
+        text: String,
+    },
+    Text {
+        text: String,
+    },
+    ToolCall {
+        id: String,
+        tool: String,
+        arguments: Value,
+        status: ToolPartStatus,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        result: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentMessageRecord {
+    pub id: String,
+    pub session_id: String,
+    pub role: String,
+    pub content: String,
+    pub thinking: String,
+    pub tool_calls: Vec<AgentToolCallRecord>,
+    pub parts: Vec<AgentMessagePart>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentProposalStatus {
+    Pending,
+    Applied,
+    Dismissed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentProposalRecord {
+    pub id: String,
+    pub session_id: String,
+    pub status: AgentProposalStatus,
+    pub kind: String,
+    pub title: String,
+    pub summary: String,
+    pub action: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result_summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applied_by_user_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewAgentProposal {
+    pub session_id: String,
+    pub status: AgentProposalStatus,
+    pub kind: String,
+    pub title: String,
+    pub summary: String,
+    pub action: Value,
+    pub preview: Option<Value>,
+    pub result_summary: Option<String>,
+    pub applied_by_user_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSessionSummaryRecord {
+    pub id: String,
+    pub title: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub message_count: i32,
+    pub pending_proposal_count: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentSessionRecord {
+    pub id: String,
+    pub title: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub messages: Vec<AgentMessageRecord>,
+    pub proposals: Vec<AgentProposalRecord>,
 }

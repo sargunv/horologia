@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod areas;
 pub mod auth;
 pub mod away;
@@ -137,5 +138,29 @@ pub fn v1_router() -> Router<AppState> {
         .route("/rules/{id}/runs", get(rules::runs))
         // Widget Summary
         .route("/widget", get(widget::summary))
+        // Embedded AI Steward
+        .route("/agent/status", get(agent::status))
+        .route("/agent/models", get(agent::models))
+        .route(
+            "/agent/sessions",
+            get(agent::list_sessions).post(agent::create_session),
+        )
+        .route(
+            "/agent/sessions/{id}",
+            get(agent::get_session)
+                .patch(agent::rename_session)
+                .delete(agent::delete_session),
+        )
+        .route("/agent/sessions/{id}/messages", post(agent::send_message))
+        .route("/agent/sessions/{id}/cancel", post(agent::cancel_run))
+        .route("/agent/sessions/{id}/stream", get(agent::stream_session))
+        .route(
+            "/agent/proposals/{id}/approve",
+            post(agent::approve_proposal),
+        )
+        .route(
+            "/agent/proposals/{id}/dismiss",
+            post(agent::dismiss_proposal),
+        )
         .fallback(api_not_found)
 }

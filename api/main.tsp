@@ -811,3 +811,202 @@ interface Widget {
     @query limit?: int32,
   ): WidgetSummary | ApiError;
 }
+
+// ============================================================================
+// Embedded AI Steward
+// ============================================================================
+
+enum AgentAutonomy {
+  propose,
+  direct,
+}
+
+enum ActiveToolStatus {
+  running,
+  ok,
+  error,
+}
+
+enum AgentProposalStatus {
+  pending,
+  applied,
+  dismissed,
+}
+
+model AgentStatus {
+  enabled: boolean;
+  `model`: string | null;
+  autonomy: AgentAutonomy;
+}
+
+model AgentModelsResponse {
+  defaultModel: string | null;
+  models: string[];
+  effortLevels: string[];
+}
+
+model AgentToolCallRecord {
+  tool: string;
+  arguments: Record<unknown>;
+  result: string;
+  ok: boolean;
+}
+
+model ActiveToolCall {
+  id: string;
+  tool: string;
+  arguments: Record<unknown>;
+  status: ActiveToolStatus;
+  result?: string | null;
+}
+
+model AgentReasoningPart {
+  type: "reasoning";
+  text: string;
+}
+
+model AgentTextPart {
+  type: "text";
+  text: string;
+}
+
+model AgentToolCallPart {
+  type: "tool_call";
+  id: string;
+  tool: string;
+  arguments: Record<unknown>;
+  status: ActiveToolStatus;
+  result?: string | null;
+}
+
+@discriminated(#{ envelope: "none", discriminatorPropertyName: "type" })
+union AgentMessagePart {
+  reasoning: AgentReasoningPart,
+  text: AgentTextPart,
+  tool_call: AgentToolCallPart,
+}
+
+model AgentMessage {
+  id: string;
+  sessionId: string;
+  role: string;
+  content: string;
+  thinking: string;
+  toolCalls: AgentToolCallRecord[];
+  parts: AgentMessagePart[];
+  createdAt: utcDateTime;
+}
+
+model AgentProposal {
+  id: string;
+  sessionId: string;
+  status: AgentProposalStatus;
+  kind: string;
+  title: string;
+  summary: string;
+  action: Record<unknown>;
+  preview?: Record<unknown> | null;
+  resultSummary?: string | null;
+  appliedByUserId?: string | null;
+  createdAt: utcDateTime;
+  resolvedAt?: utcDateTime | null;
+}
+
+model ActiveAgentRun {
+  sessionId: string;
+  startedAt: utcDateTime;
+  thinking: string;
+  text: string;
+  toolCalls: ActiveToolCall[];
+  parts: AgentMessagePart[];
+}
+
+model AgentSessionSummary {
+  id: string;
+  title: string;
+  createdAt: utcDateTime;
+  updatedAt: utcDateTime;
+  messageCount: int32;
+  pendingProposalCount: int32;
+  running: boolean;
+}
+
+model AgentSessionDetail {
+  id: string;
+  title: string;
+  createdAt: utcDateTime;
+  updatedAt: utcDateTime;
+  messages: AgentMessage[];
+  proposals: AgentProposal[];
+  running: boolean;
+  activeRun: ActiveAgentRun | null;
+  lastError: string | null;
+}
+
+model AgentSessionCreate {
+  title?: string;
+}
+
+model AgentSessionRename {
+  title: string;
+}
+
+model AgentSendMessageRequest {
+  content: string;
+  `model`?: string;
+  reasoningEffort?: string;
+}
+
+model AgentSendMessageResponse {
+  sessionId: string;
+  running: boolean;
+  userMessage: AgentMessage;
+}
+
+model AgentCancelResponse {
+  cancelled: boolean;
+}
+
+@route("/agent")
+@tag("Agent")
+interface Agent {
+  @get @route("/status") status(): AgentStatus | ApiError;
+  @get @route("/models") models(): AgentModelsResponse | ApiError;
+  @get @route("/sessions") listSessions(): AgentSessionSummary[] | ApiError;
+  @post @route("/sessions") createSession(@body body?: AgentSessionCreate):
+    | {
+        @statusCode statusCode: 201;
+        @body body: AgentSessionDetail;
+      }
+    | ApiError;
+  @get @route("/sessions/{id}") getSession(@path id: string):
+    | AgentSessionDetail
+    | ApiError;
+  @patch @route("/sessions/{id}") renameSession(
+    @path id: string,
+    @body body: AgentSessionRename,
+  ): AgentSessionSummary | ApiError;
+  @delete @route("/sessions/{id}") deleteSession(@path id: string):
+    | {
+        @statusCode statusCode: 204;
+      }
+    | ApiError;
+  @post @route("/sessions/{id}/messages") sendMessage(
+    @path id: string,
+    @body body: AgentSendMessageRequest,
+  ):
+    | {
+        @statusCode statusCode: 202;
+        @body body: AgentSendMessageResponse;
+      }
+    | ApiError;
+  @post @route("/sessions/{id}/cancel") cancelRun(@path id: string):
+    | AgentCancelResponse
+    | ApiError;
+  @post @route("/proposals/{id}/approve") approveProposal(@path id: string):
+    | AgentProposal
+    | ApiError;
+  @post @route("/proposals/{id}/dismiss") dismissProposal(@path id: string):
+    | AgentProposal
+    | ApiError;
+}
