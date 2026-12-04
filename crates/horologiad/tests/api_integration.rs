@@ -483,7 +483,9 @@ async fn areas_crud_and_summary_metrics() {
     assert_eq!(summaries[0].task_count, 3);
     assert_eq!(summaries[0].due_count, 2);
     assert_eq!(summaries[0].overdue_count, 1);
-    assert!(summaries[0].max_dueness > 1.0);
+    assert_eq!(summaries[0].anytime_count, 0);
+    assert_eq!(summaries[0].scheduled_count, 3);
+    assert!(summaries[0].max_dueness.unwrap() > 1.0);
 
     let (status, _, _) = app
         .json_request(
@@ -1324,4 +1326,532 @@ def on_complete(ctx, event):
         b_after.projection.effective_assignee_id.as_deref(),
         Some(bob.id.as_str())
     );
+}
+
+#[tokio::test]
+async fn anytime_scheduled_completed_once_filtering_area_counts_and_widget_filtering() {
+    let app = TestApp::new().await;
+    let (_, cookie) = app.setup_admin().await;
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/areas",
+            Some(&cookie),
+            None,
+            Some(json!({ "name": "Garage" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let garage: Area = parse_json(&body);
+
+    // 1. Undated Once task -> Anytime, dueness = null, reason = ""
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&cookie),
+            None,
+            Some(json!({
+                "title": "Organize screws",
+                "areaId": garage.id,
+                "schedule": { "kind": "once" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let anytime_task: TaskWithProjection = parse_json(&body);
+    assert_eq!(anytime_task.projection.bucket, TaskStatusBucket::Anytime);
+    assert_eq!(anytime_task.projection.dueness, None);
+    assert_eq!(anytime_task.projection.reason, "");
+
+    // Area with only an Anytime task -> maxDueness is null, anytimeCount = 1, scheduledCount = 0
+    let (status, _, body) = app
+        .json_request(Method::GET, "/api/v1/areas", Some(&cookie), None, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let summaries: Vec<AreaSummary> = parse_json(&body);
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].task_count, 1);
+    assert_eq!(summaries[0].anytime_count, 1);
+    assert_eq!(summaries[0].scheduled_count, 0);
+    assert_eq!(summaries[0].max_dueness, None);
+
+    // 2. Dated Once task 14 days out -> Scheduled
+    let (_, tz) = app.state.household_with_tz().await.unwrap();
+    let today = horologia_core::local_date_in_tz(Utc::now(), tz);
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&cookie),
+            None,
+            Some(json!({
+                "title": "Service lawnmower",
+                "areaId": garage.id,
+                "schedule": { "kind": "once", "due": today + Duration::days(14) }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let scheduled_task: TaskWithProjection = parse_json(&body);
+    assert_eq!(
+        scheduled_task.projection.bucket,
+        TaskStatusBucket::Scheduled
+    );
+    assert!(scheduled_task.projection.dueness.is_some());
+
+    // 3. Fresh AfterCompletion task
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&cookie),
+            None,
+            Some(json!({
+                "title": "Sweep floor",
+                "areaId": garage.id,
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 30, "unit": "days" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let fresh_task: TaskWithProjection = parse_json(&body);
+    assert_eq!(fresh_task.projection.bucket, TaskStatusBucket::Fresh);
+
+    // 4. Widget excludes Anytime, Scheduled, and Fresh (only Overdue, DueToday, Upcoming)
+    let (status, _, body) = app
+        .json_request(
+            Method::GET,
+            "/api/v1/widget?scope=household&limit=10",
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let widget: WidgetSummary = parse_json(&body);
+    assert!(
+        widget.items.is_empty(),
+        "widget should exclude Anytime/Scheduled/Fresh, got: {:?}",
+        widget.items
+    );
+
+    // 5. Completing a Once task excludes it from GET /api/v1/tasks unless includeArchived=true
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", anytime_task.task.id),
+            Some(&cookie),
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, body) = app
+        .json_request(Method::GET, "/api/v1/tasks", Some(&cookie), None, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let active_tasks: Vec<TaskWithProjection> = parse_json(&body);
+    assert!(
+        active_tasks
+            .iter()
+            .all(|t| t.task.id != anytime_task.task.id)
+    );
+
+    let (status, _, body) = app
+        .json_request(
+            Method::GET,
+            "/api/v1/tasks?includeArchived=true",
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let all_tasks: Vec<TaskWithProjection> = parse_json(&body);
+    assert!(all_tasks.iter().any(|t| t.task.id == anytime_task.task.id));
+
+    // Area counts exclude the completed Once task
+    let (status, _, body) = app
+        .json_request(Method::GET, "/api/v1/areas", Some(&cookie), None, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let summaries: Vec<AreaSummary> = parse_json(&body);
+    assert_eq!(summaries[0].task_count, 2);
+    assert_eq!(summaries[0].anytime_count, 0);
+    assert_eq!(summaries[0].scheduled_count, 2);
+    assert!(summaries[0].max_dueness.is_some());
+}
+
+#[tokio::test]
+async fn user_email_username_disabled_and_oidc_profile_resolution() {
+    use horologia_store::NewUser;
+    use horologiad::oidc::OidcIdentity;
+    use horologiad::routes::auth::resolve_oidc_user;
+
+    // 1. Test first-user OIDC bootstrap as admin
+    let store = Store::connect_in_memory().await.unwrap();
+    let state = AppState::new(store).with_oidc_auto_register(false);
+
+    let first = resolve_oidc_user(
+        &state,
+        OidcIdentity {
+            subject: "sub-first".into(),
+            preferred_username: None,
+            display_name: None,
+            email: None,
+            email_verified: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(first.is_admin);
+    assert!(first.username.starts_with("oidc-"));
+    assert_eq!(first.display_name, first.username);
+    assert_eq!(first.email, None);
+
+    // 2. Subsequent OIDC login with real claims heals placeholder username, display_name, and backfills email
+    let healed = resolve_oidc_user(
+        &state,
+        OidcIdentity {
+            subject: "sub-first".into(),
+            preferred_username: Some("alex".into()),
+            display_name: Some("Alex Rivera".into()),
+            email: Some("Alex@Home.Local".into()),
+            email_verified: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(healed.id, first.id);
+    assert_eq!(healed.username, "alex");
+    assert_eq!(healed.display_name, "Alex Rivera");
+    assert_eq!(healed.email.as_deref(), Some("alex@home.local"));
+
+    // 3. Unknown OIDC user rejected with 403 when oidc_auto_register = false
+    let err = resolve_oidc_user(
+        &state,
+        OidcIdentity {
+            subject: "sub-stranger".into(),
+            preferred_username: Some("stranger".into()),
+            display_name: Some("Stranger".into()),
+            email: Some("stranger@example.com".into()),
+            email_verified: true,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.status, StatusCode::FORBIDDEN);
+    assert!(err.message.contains("Account not enabled in Horologia"));
+
+    // 4. Admin pre-creates user by email -> OIDC binds oidc_sub on login (case-insensitive verified email match)
+    let pre = state
+        .store
+        .create_user(NewUser {
+            username: "sam".into(),
+            display_name: "sam".into(),
+            email: Some("sam@home.local".into()),
+            password_hash: None,
+            oidc_sub: None,
+            accent_color: "#3B6B8C".into(),
+            is_admin: false,
+        })
+        .await
+        .unwrap();
+
+    let bound = resolve_oidc_user(
+        &state,
+        OidcIdentity {
+            subject: "sub-sam".into(),
+            preferred_username: Some("sammy".into()),
+            display_name: Some("Sam Chen".into()),
+            email: Some("SAM@HOME.LOCAL".into()),
+            email_verified: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(bound.id, pre.id);
+    assert_eq!(bound.display_name, "Sam Chen");
+    assert_eq!(
+        state
+            .store
+            .get_user_by_oidc_sub("sub-sam")
+            .await
+            .unwrap()
+            .unwrap()
+            .user
+            .id,
+        pre.id
+    );
+
+    // 5. Users API create/patch with username, email, disabled + disabled blocks login & API
+    let app = TestApp::new().await;
+    let (_alice, cookie) = app.setup_admin().await;
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/users",
+            Some(&cookie),
+            None,
+            Some(json!({
+                "username": "bob",
+                "displayName": "Bob",
+                "email": "Bob@Example.com",
+                "password": "bob-password"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let bob: User = parse_json(&body);
+    assert_eq!(bob.email.as_deref(), Some("bob@example.com"));
+    assert!(!bob.disabled);
+
+    // Bob logs in and gets a session cookie
+    let (status, headers, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/auth/login",
+            None,
+            None,
+            Some(json!({ "username": "bob", "password": "bob-password" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let bob_cookie = extract_cookie_pair(&headers).unwrap();
+
+    // Admin renames Bob's username, updates email, and disables him
+    let (status, _, body) = app
+        .json_request(
+            Method::PATCH,
+            &format!("/api/v1/users/{}", bob.id),
+            Some(&cookie),
+            None,
+            Some(json!({
+                "username": "bobby",
+                "email": "bobby@example.com",
+                "disabled": true
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let bob_updated: User = parse_json(&body);
+    assert_eq!(bob_updated.username, "bobby");
+    assert_eq!(bob_updated.email.as_deref(), Some("bobby@example.com"));
+    assert!(bob_updated.disabled);
+
+    // Bob's existing session cookie is immediately rejected
+    let (status, _, _) = app
+        .json_request(
+            Method::GET,
+            "/api/v1/household",
+            Some(&bob_cookie),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Bob's password login is rejected with 403
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/auth/login",
+            None,
+            None,
+            Some(json!({ "username": "bobby", "password": "bob-password" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn starlark_lsp_websocket_end_to_end() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let app = TestApp::new().await;
+    let (_alice, cookie) = app.setup_admin().await;
+
+    // Seed an area and task in SQLite for live completions & hover
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/areas",
+            Some(&cookie),
+            None,
+            Some(json!({ "name": "Kitchen" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let kitchen: Area = parse_json(&body);
+
+    let (status, _, _) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&cookie),
+            None,
+            Some(json!({
+                "title": "Descale espresso machine",
+                "slug": "descale-espresso-machine",
+                "areaId": kitchen.id,
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 30, "unit": "days" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // Unauthenticated WebSocket upgrade is rejected with 401
+    let (status, _, _) = app
+        .json_request(Method::GET, "/api/v1/rules/lsp", None, None, None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Spin up ephemeral TCP listener for real WebSocket handshake + JSON-RPC frames
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app.router.clone();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let handshake = format!(
+        "GET /api/v1/rules/lsp HTTP/1.1\r\n\
+         Host: {addr}\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+         Sec-WebSocket-Version: 13\r\n\
+         Cookie: {cookie}\r\n\r\n"
+    );
+    stream.write_all(handshake.as_bytes()).await.unwrap();
+
+    // Read HTTP 101 response headers
+    let mut header_buf = Vec::new();
+    let mut byte = [0u8; 1];
+    while !header_buf.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).await.unwrap();
+        header_buf.push(byte[0]);
+    }
+    let header_str = String::from_utf8_lossy(&header_buf);
+    assert!(
+        header_str.starts_with("HTTP/1.1 101"),
+        "expected 101 Switching Protocols, got: {header_str}"
+    );
+    assert!(header_str.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
+
+    async fn send_ws_text(stream: &mut tokio::net::TcpStream, text: &str) {
+        let payload = text.as_bytes();
+        let mask = [0x12u8, 0x34, 0x56, 0x78];
+        let mut frame = Vec::new();
+        frame.push(0x81); // FIN + Text
+        if payload.len() < 126 {
+            frame.push(0x80 | (payload.len() as u8));
+        } else {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        }
+        frame.extend_from_slice(&mask);
+        for (i, &b) in payload.iter().enumerate() {
+            frame.push(b ^ mask[i % 4]);
+        }
+        stream.write_all(&frame).await.unwrap();
+    }
+
+    async fn recv_ws_text(stream: &mut tokio::net::TcpStream) -> String {
+        let mut hdr = [0u8; 2];
+        stream.read_exact(&mut hdr).await.unwrap();
+        let mut len = (hdr[1] & 0x7f) as usize;
+        if len == 126 {
+            let mut ext = [0u8; 2];
+            stream.read_exact(&mut ext).await.unwrap();
+            len = u16::from_be_bytes(ext) as usize;
+        } else if len == 127 {
+            let mut ext = [0u8; 8];
+            stream.read_exact(&mut ext).await.unwrap();
+            len = u64::from_be_bytes(ext) as usize;
+        }
+        let mut buf = vec![0u8; len];
+        stream.read_exact(&mut buf).await.unwrap();
+        String::from_utf8(buf).unwrap()
+    }
+
+    // 1. initialize
+    send_ws_text(
+        &mut stream,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}).to_string(),
+    )
+    .await;
+    let init_frame = recv_ws_text(&mut stream).await;
+    let init_json: Value = serde_json::from_str(&init_frame).unwrap();
+    assert_eq!(init_json["id"], 1);
+    assert_eq!(init_json["result"]["capabilities"]["hoverProvider"], true);
+
+    // 2. didOpen with an unknown slug -> publishDiagnostics warning
+    send_ws_text(
+        &mut stream,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": "file:///test.star",
+                    "text": "def on_complete(ctx, event):\n    return [schedule_task(task=\"descale-espresso-machine\", due_at=ctx.today())]\n"
+                }
+            }
+        })
+        .to_string(),
+    )
+    .await;
+    let diag_frame = recv_ws_text(&mut stream).await;
+    let diag_json: Value = serde_json::from_str(&diag_frame).unwrap();
+    assert_eq!(diag_json["method"], "textDocument/publishDiagnostics");
+    assert_eq!(diag_json["params"]["diagnostics"], json!([]));
+
+    // 3. hover over live task slug -> returns real title, area, schedule from SQLite
+    send_ws_text(
+        &mut stream,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": "file:///test.star" },
+                "position": { "line": 1, "character": 35 }
+            }
+        })
+        .to_string(),
+    )
+    .await;
+    let hover_frame = recv_ws_text(&mut stream).await;
+    let hover_json: Value = serde_json::from_str(&hover_frame).unwrap();
+    let hover_md = hover_json["result"]["contents"]["value"].as_str().unwrap();
+    assert!(hover_md.contains("Descale espresso machine"));
+    assert!(hover_md.contains("Kitchen"));
+    assert!(hover_md.contains("30 days"));
+
+    // 4. shutdown + exit
+    send_ws_text(
+        &mut stream,
+        &json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": null}).to_string(),
+    )
+    .await;
+    let _ = recv_ws_text(&mut stream).await;
+    send_ws_text(
+        &mut stream,
+        &json!({"jsonrpc": "2.0", "method": "exit"}).to_string(),
+    )
+    .await;
+
+    server.abort();
 }

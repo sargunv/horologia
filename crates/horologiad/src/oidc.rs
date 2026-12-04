@@ -3,7 +3,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use chrono::{DateTime, Duration, Utc};
-use openidconnect::core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata};
+use openidconnect::core::{
+    CoreAuthenticationFlow, CoreClient, CoreProviderMetadata, CoreUserInfoClaims,
+};
 use openidconnect::{
     AccessTokenHash, AsyncHttpClient, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
     HttpRequest, HttpResponse, IssuerUrl, Nonce, OAuth2TokenResponse, PkceCodeChallenge,
@@ -11,6 +13,7 @@ use openidconnect::{
 };
 use thiserror::Error;
 use tokio::sync::{Mutex, OnceCell};
+use tracing::warn;
 
 use crate::error::{AppError, AppResult};
 
@@ -24,11 +27,13 @@ pub struct OidcConfig {
     pub redirect_url: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OidcIdentity {
     pub subject: String,
     pub preferred_username: Option<String>,
     pub display_name: Option<String>,
+    pub email: Option<String>,
+    pub email_verified: bool,
 }
 
 #[derive(Debug, Error)]
@@ -258,26 +263,140 @@ impl OidcService {
         }
 
         let subject = claims.subject().as_str().to_string();
-        let preferred_username = claims
-            .preferred_username()
-            .map(|u| u.as_str().to_string())
-            .or_else(|| {
-                claims
-                    .email()
-                    .and_then(|e| e.as_str().split('@').next())
-                    .map(ToOwned::to_owned)
-            });
-        let display_name = claims
-            .name()
-            .and_then(|n| n.get(None))
-            .map(|n| n.as_str().to_string())
-            .or_else(|| preferred_username.clone())
-            .or_else(|| claims.email().map(|e| e.as_str().to_string()));
+        let id_preferred_username = non_empty_str(claims.preferred_username().map(|u| u.as_str()));
+        let id_name = non_empty_str(claims.name().and_then(|n| n.get(None)).map(|n| n.as_str()));
+        let id_email = non_empty_str(claims.email().map(|e| e.as_str()));
+        let id_email_verified = claims.email_verified();
 
-        Ok(OidcIdentity {
+        let (ui_preferred_username, ui_name, ui_email, ui_email_verified) = if id_preferred_username
+            .is_none()
+            || id_name.is_none()
+            || id_email.is_none()
+            || id_email_verified.is_none()
+        {
+            match client.user_info(
+                token_response.access_token().clone(),
+                Some(claims.subject().clone()),
+            ) {
+                Ok(user_info_req) => {
+                    match user_info_req.request_async(&self.http).await
+                        as Result<CoreUserInfoClaims, _>
+                    {
+                        Ok(user_info) => (
+                            non_empty_str(user_info.preferred_username().map(|u| u.as_str())),
+                            non_empty_str(
+                                user_info
+                                    .name()
+                                    .and_then(|n| n.get(None))
+                                    .map(|n| n.as_str()),
+                            ),
+                            non_empty_str(user_info.email().map(|e| e.as_str())),
+                            user_info.email_verified(),
+                        ),
+                        Err(err) => {
+                            warn!(
+                                error = %err,
+                                "OIDC UserInfo request failed; falling back to ID token claims"
+                            );
+                            (None, None, None, None)
+                        }
+                    }
+                }
+                Err(err) => {
+                    warn!(
+                        error = %err,
+                        "OIDC provider has no UserInfo endpoint; falling back to ID token claims"
+                    );
+                    (None, None, None, None)
+                }
+            }
+        } else {
+            (None, None, None, None)
+        };
+
+        Ok(merge_oidc_identity(
             subject,
-            preferred_username,
-            display_name,
-        })
+            (id_preferred_username, id_name, id_email, id_email_verified),
+            (ui_preferred_username, ui_name, ui_email, ui_email_verified),
+        ))
+    }
+}
+
+fn merge_oidc_identity(
+    subject: String,
+    id_token_claims: (Option<String>, Option<String>, Option<String>, Option<bool>),
+    user_info_claims: (Option<String>, Option<String>, Option<String>, Option<bool>),
+) -> OidcIdentity {
+    let raw_preferred_username = id_token_claims.0.or(user_info_claims.0);
+    let raw_name = id_token_claims.1.or(user_info_claims.1);
+    let raw_email = id_token_claims.2.or(user_info_claims.2);
+    let email_verified = id_token_claims.3.or(user_info_claims.3).unwrap_or(false);
+
+    let email = raw_email.map(|e| e.to_ascii_lowercase());
+    let preferred_username = raw_preferred_username.or_else(|| {
+        email
+            .as_deref()
+            .and_then(|e| e.split('@').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    });
+    let display_name = raw_name
+        .or_else(|| preferred_username.clone())
+        .or_else(|| email.clone());
+
+    OidcIdentity {
+        subject,
+        preferred_username,
+        display_name,
+        email,
+        email_verified,
+    }
+}
+
+fn non_empty_str(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merges_userinfo_when_id_token_claims_missing() {
+        let merged = merge_oidc_identity(
+            "sub-1".into(),
+            (None, None, None, None),
+            (
+                Some("jdoe".into()),
+                Some("Jane Doe".into()),
+                Some("Jane@Example.COM".into()),
+                Some(true),
+            ),
+        );
+        assert_eq!(merged.subject, "sub-1");
+        assert_eq!(merged.preferred_username.as_deref(), Some("jdoe"));
+        assert_eq!(merged.display_name.as_deref(), Some("Jane Doe"));
+        assert_eq!(merged.email.as_deref(), Some("jane@example.com"));
+        assert!(merged.email_verified);
+
+        // ID token claims take precedence over UserInfo, and email local-part supplies fallback username
+        let fallback = merge_oidc_identity(
+            "sub-2".into(),
+            (None, Some("Pat".into()), None, None),
+            (
+                None,
+                Some("Other".into()),
+                Some("pat.smith@home.local".into()),
+                Some(false),
+            ),
+        );
+        assert_eq!(fallback.preferred_username.as_deref(), Some("pat.smith"));
+        assert_eq!(fallback.display_name.as_deref(), Some("Pat"));
+        assert_eq!(fallback.email.as_deref(), Some("pat.smith@home.local"));
+        assert!(!fallback.email_verified);
     }
 }

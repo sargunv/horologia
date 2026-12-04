@@ -263,6 +263,8 @@ fn format_bucket(bucket: TaskStatusBucket) -> &'static str {
         TaskStatusBucket::Overdue => "overdue",
         TaskStatusBucket::DueToday => "due_today",
         TaskStatusBucket::Upcoming => "upcoming",
+        TaskStatusBucket::Anytime => "anytime",
+        TaskStatusBucket::Scheduled => "scheduled",
         TaskStatusBucket::Fresh => "fresh",
         TaskStatusBucket::Snoozed => "snoozed",
         TaskStatusBucket::Paused => "paused",
@@ -323,13 +325,18 @@ fn format_tasks_table(tasks: &[TaskWithProjection]) -> String {
                 .next_due_date
                 .map(|d| d.format("%Y-%m-%d").to_string())
                 .unwrap_or_else(|| "-".to_string());
+            let dueness = item
+                .projection
+                .dueness
+                .map(|d| format!("{d:.2}"))
+                .unwrap_or_else(|| "-".to_string());
             vec![
                 item.task.id.clone(),
                 item.task.slug.clone(),
                 item.task.title.clone(),
                 format_bucket(item.projection.bucket).to_string(),
                 due,
-                format!("{:.2}", item.projection.dueness),
+                dueness,
             ]
         })
         .collect();

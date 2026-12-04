@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod config;
 pub mod error;
+pub mod lsp;
 pub mod oidc;
 pub mod routes;
 pub mod rules;

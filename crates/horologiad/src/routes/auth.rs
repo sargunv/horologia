@@ -12,6 +12,7 @@ use crate::auth::{
     hash_password, pick_accent_color, sha256_hex, verify_password,
 };
 use crate::error::{AppError, AppResult};
+use crate::oidc::OidcIdentity;
 use crate::routes::AppJson;
 use crate::state::AppState;
 use crate::validation::{validate_non_empty, validate_timezone};
@@ -118,6 +119,7 @@ pub async fn setup(
         .create_user(NewUser {
             username,
             display_name,
+            email: None,
             password_hash: Some(password_hash),
             oidc_sub: None,
             accent_color: pick_accent_color(0),
@@ -168,6 +170,13 @@ pub async fn login(
             "Invalid username or password",
         ));
     };
+
+    if record.user.disabled {
+        return Err(AppError::forbidden(
+            "account_disabled",
+            "Your account has been disabled by a household admin.",
+        ));
+    }
 
     let Some(stored_hash) = record.password_hash else {
         return Err(AppError::unauthorized(
@@ -257,36 +266,7 @@ pub async fn oidc_callback(
     };
 
     let identity = oidc.finish_callback(&code, &csrf_state).await?;
-
-    let user = if let Some(existing) = state.store.get_user_by_oidc_sub(&identity.subject).await? {
-        existing.user
-    } else {
-        let count = state.store.count_users().await?;
-        let is_admin = count == 0;
-        let base_username = identity
-            .preferred_username
-            .as_deref()
-            .map(slugify)
-            .filter(|s| !s.is_empty() && s != "item")
-            .unwrap_or_else(|| format!("oidc-{}", &sha256_hex(&identity.subject)[..8]));
-        let username = unique_username(&state, &base_username).await?;
-        let display_name = identity
-            .display_name
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| username.clone());
-
-        state
-            .store
-            .create_user(NewUser {
-                username,
-                display_name,
-                password_hash: None,
-                oidc_sub: Some(identity.subject),
-                accent_color: pick_accent_color(count as usize),
-                is_admin,
-            })
-            .await?
-    };
+    let user = resolve_oidc_user(&state, identity).await?;
 
     let cookie = create_session_for_user(&state, &user.id).await?;
     Ok((
@@ -297,6 +277,220 @@ pub async fn oidc_callback(
         ],
     )
         .into_response())
+}
+
+/// Resolves or provisions a Horologia [`User`] from a verified [`OidcIdentity`].
+///
+/// Order of resolution:
+/// 1. Existing user bound to `identity.subject` (reject if disabled; heal `oidc-*` placeholder username,
+///    matching display_name, and null email).
+/// 2. Pre-created user with `oidc_sub IS NULL` matched by email (case-insensitive) or username
+///    (reject if disabled; bind `oidc_sub` and sync profile).
+/// 3. First user bootstrap (`count_users() == 0`) as household admin.
+/// 4. Auto-register new member when `state.oidc_auto_register` is true, else 403.
+pub async fn resolve_oidc_user(state: &AppState, identity: OidcIdentity) -> AppResult<User> {
+    let normalized_email = identity
+        .email
+        .as_deref()
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| !e.is_empty());
+
+    let candidate_username =
+        candidate_username_from_identity(&identity, normalized_email.as_deref());
+    let candidate_display_name = identity
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
+    // 1. Lookup by oidc_sub
+    if let Some(existing) = state.store.get_user_by_oidc_sub(&identity.subject).await? {
+        if existing.user.disabled {
+            return Err(AppError::forbidden(
+                "account_disabled",
+                "Your account has been disabled by a household admin.",
+            ));
+        }
+
+        let healed_username = if is_placeholder_oidc_username(&existing.user.username) {
+            match candidate_username.as_deref() {
+                Some(base) => Some(unique_username(state, base).await?),
+                None => None,
+            }
+        } else {
+            None
+        };
+
+        let healed_display_name = if existing.user.display_name == existing.user.username {
+            candidate_display_name
+                .clone()
+                .or_else(|| healed_username.clone())
+                .filter(|dn| dn != &existing.user.display_name)
+        } else {
+            None
+        };
+
+        let backfilled_email = if existing.user.email.is_none() {
+            match normalized_email.as_deref() {
+                Some(em) if state.store.get_user_by_email(em).await?.is_none() => {
+                    Some(em.to_string())
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        if healed_username.is_some() || healed_display_name.is_some() || backfilled_email.is_some()
+        {
+            let linked = state
+                .store
+                .link_oidc_profile(
+                    &existing.user.id,
+                    &identity.subject,
+                    healed_username.as_deref(),
+                    healed_display_name.as_deref(),
+                    backfilled_email.as_deref(),
+                )
+                .await?;
+            return Ok(linked);
+        }
+
+        return Ok(existing.user);
+    }
+
+    // 2. Lookup pre-created user (oidc_sub IS NULL, passwordless) by verified email or username
+    let mut precreated = None;
+    if identity.email_verified
+        && let Some(ref em) = normalized_email
+        && let Some(rec) = state.store.get_user_by_email(em).await?
+        && rec.oidc_sub.is_none()
+        && rec.password_hash.is_none()
+    {
+        precreated = Some(rec);
+    }
+    if precreated.is_none() {
+        let mut username_probes: Vec<String> = Vec::new();
+        if let Some(raw) = identity
+            .preferred_username
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            username_probes.push(raw.to_string());
+        }
+        if let Some(ref slugged) = candidate_username
+            && !username_probes.iter().any(|u| u == slugged)
+        {
+            username_probes.push(slugged.clone());
+        }
+        for probe in username_probes {
+            if let Some(rec) = state.store.get_user_by_username(&probe).await?
+                && rec.oidc_sub.is_none()
+                && rec.password_hash.is_none()
+            {
+                precreated = Some(rec);
+                break;
+            }
+        }
+    }
+
+    if let Some(rec) = precreated {
+        if rec.user.disabled {
+            return Err(AppError::forbidden(
+                "account_disabled",
+                "Your account has been disabled by a household admin.",
+            ));
+        }
+
+        let healed_display_name = if rec.user.display_name == rec.user.username {
+            candidate_display_name
+                .clone()
+                .filter(|dn| dn != &rec.user.display_name)
+        } else {
+            None
+        };
+
+        let backfilled_email = if rec.user.email.is_none() {
+            match normalized_email.as_deref() {
+                Some(em) if state.store.get_user_by_email(em).await?.is_none() => {
+                    Some(em.to_string())
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let linked = state
+            .store
+            .link_oidc_profile(
+                &rec.user.id,
+                &identity.subject,
+                None,
+                healed_display_name.as_deref(),
+                backfilled_email.as_deref(),
+            )
+            .await?;
+        return Ok(linked);
+    }
+
+    // 3. First user bootstrap as admin, or 4. auto-register if enabled
+    let count = state.store.count_users().await?;
+    let is_admin = count == 0;
+    if !is_admin && !state.oidc_auto_register {
+        return Err(AppError::forbidden(
+            "oidc_registration_disabled",
+            "Account not enabled in Horologia; ask a household admin to add you.",
+        ));
+    }
+
+    let base_username = candidate_username
+        .unwrap_or_else(|| format!("oidc-{}", &sha256_hex(&identity.subject)[..8]));
+    let username = unique_username(state, &base_username).await?;
+    let display_name = candidate_display_name.unwrap_or_else(|| username.clone());
+    let email = match normalized_email.as_deref() {
+        Some(em) if state.store.get_user_by_email(em).await?.is_none() => Some(em.to_string()),
+        _ => None,
+    };
+
+    let created = state
+        .store
+        .create_user(NewUser {
+            username,
+            display_name,
+            email,
+            password_hash: None,
+            oidc_sub: Some(identity.subject),
+            accent_color: pick_accent_color(count as usize),
+            is_admin,
+        })
+        .await?;
+
+    Ok(created)
+}
+
+fn is_placeholder_oidc_username(username: &str) -> bool {
+    let Some(suffix) = username.strip_prefix("oidc-") else {
+        return false;
+    };
+    suffix.len() == 8
+        && suffix
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn candidate_username_from_identity(
+    identity: &OidcIdentity,
+    normalized_email: Option<&str>,
+) -> Option<String> {
+    identity
+        .preferred_username
+        .as_deref()
+        .or_else(|| normalized_email.and_then(|e| e.split('@').next()))
+        .map(slugify)
+        .filter(|s| !s.is_empty() && s != "item")
 }
 
 async fn unique_username(state: &AppState, base: &str) -> AppResult<String> {

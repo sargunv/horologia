@@ -16,6 +16,7 @@ pub struct AppState {
     pub oidc: Option<Arc<OidcService>>,
     pub oidc_label: String,
     pub oidc_auto_redirect: bool,
+    pub oidc_auto_register: bool,
     pub password_auth_enabled: bool,
     pub secure_cookies: bool,
     pub web_dir: Option<PathBuf>,
@@ -29,6 +30,7 @@ impl AppState {
             oidc: None,
             oidc_label: "SSO".to_string(),
             oidc_auto_redirect: false,
+            oidc_auto_register: true,
             password_auth_enabled: true,
             secure_cookies: false,
             web_dir: None,
@@ -38,6 +40,11 @@ impl AppState {
 
     pub fn with_oidc(mut self, oidc: Option<Arc<OidcService>>) -> Self {
         self.oidc = oidc;
+        self
+    }
+
+    pub fn with_oidc_auto_register(mut self, oidc_auto_register: bool) -> Self {
+        self.oidc_auto_register = oidc_auto_register;
         self
     }
 

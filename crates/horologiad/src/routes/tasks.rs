@@ -6,7 +6,8 @@ use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use horologia_core::{
     Ownership, RuleExecutionRecord, Schedule, SimulateTriggerKind, Task, TaskEvent, TaskEventKind,
-    TaskModifiers, TaskWithProjection, advance_ownership, project_task, sort_projected_tasks,
+    TaskModifiers, TaskStatusBucket, TaskWithProjection, advance_ownership, project_task,
+    sort_projected_tasks,
 };
 use horologia_starlark::{CascadeGuard, RuleHook, RuleTriggerEvent};
 use horologia_store::{NewTask, NewTaskEvent, UpdateTask};
@@ -166,6 +167,12 @@ pub async fn list(
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
             let projection = project_task(&task, task_events, &away, now, tz);
+            if !include_archived
+                && projection.bucket == TaskStatusBucket::Completed
+                && matches!(task.schedule, Schedule::Once { .. })
+            {
+                return None;
+            }
             if let Some(ref assignee_id) = query.assignee_id
                 && projection.effective_assignee_id.as_deref() != Some(assignee_id.as_str())
             {

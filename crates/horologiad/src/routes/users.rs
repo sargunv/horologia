@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::auth::{AuthUser, hash_password, pick_accent_color};
 use crate::error::{AppError, AppResult};
-use crate::routes::AppJson;
+use crate::routes::{AppJson, deserialize_double_option};
 use crate::state::AppState;
 use crate::validation::validate_non_empty;
 
@@ -16,6 +16,8 @@ use crate::validation::validate_non_empty;
 pub struct UserCreateRequest {
     pub username: String,
     pub display_name: String,
+    #[serde(default)]
+    pub email: Option<String>,
     #[serde(default)]
     pub password: Option<String>,
     #[serde(default)]
@@ -28,11 +30,17 @@ pub struct UserCreateRequest {
 #[serde(rename_all = "camelCase")]
 pub struct UserUpdateRequest {
     #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
     pub display_name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub email: Option<Option<String>>,
     #[serde(default)]
     pub accent_color: Option<String>,
     #[serde(default)]
     pub password: Option<String>,
+    #[serde(default)]
+    pub disabled: Option<bool>,
 }
 
 pub async fn list(_auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Vec<User>>> {
@@ -72,11 +80,17 @@ pub async fn create(
         }
     };
 
+    let email = req
+        .email
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+
     let user = state
         .store
         .create_user(NewUser {
             username,
             display_name,
+            email,
             password_hash,
             oidc_sub: None,
             accent_color,
@@ -88,16 +102,41 @@ pub async fn create(
 }
 
 pub async fn update(
-    _auth: AuthUser,
+    AuthUser(actor): AuthUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
     AppJson(req): AppJson<UserUpdateRequest>,
 ) -> AppResult<Json<User>> {
+    if let Some(ref username) = req.username {
+        validate_non_empty("username", username)?;
+    }
     if let Some(ref name) = req.display_name {
         validate_non_empty("displayName", name)?;
     }
     if let Some(ref color) = req.accent_color {
         validate_non_empty("accentColor", color)?;
+    }
+    if req.disabled == Some(true) {
+        if id == actor.id {
+            return Err(AppError::bad_request(
+                "cannot_disable_self",
+                "You cannot disable your own account",
+            ));
+        }
+        let users = state.store.list_users().await?;
+        let target_is_admin = users.iter().any(|u| u.id == id && u.is_admin);
+        if target_is_admin {
+            let other_enabled_admins = users
+                .iter()
+                .filter(|u| u.id != id && u.is_admin && !u.disabled)
+                .count();
+            if other_enabled_admins == 0 {
+                return Err(AppError::bad_request(
+                    "cannot_disable_last_admin",
+                    "Cannot disable the last active household admin",
+                ));
+            }
+        }
     }
 
     let password_hash = match req.password {
@@ -111,16 +150,24 @@ pub async fn update(
         None => None,
     };
 
+    let email = req.email.map(|opt| {
+        opt.map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+    });
+
     let updated = state
         .store
         .update_user(
             &id,
             UpdateUser {
+                username: req.username.map(|s| s.trim().to_string()),
                 display_name: req.display_name.map(|s| s.trim().to_string()),
+                email,
                 accent_color: req.accent_color.map(|s| s.trim().to_string()),
                 password_hash,
                 oidc_sub: None,
                 is_admin: None,
+                disabled: req.disabled,
             },
         )
         .await?;

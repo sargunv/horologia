@@ -14,8 +14,10 @@ pub struct User {
     pub id: String,
     pub username: String,
     pub display_name: String,
+    pub email: Option<String>,
     pub accent_color: String,
     pub is_admin: bool,
+    pub disabled: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -50,7 +52,9 @@ pub struct AreaSummary {
     pub task_count: i32,
     pub due_count: i32,
     pub overdue_count: i32,
-    pub max_dueness: f64,
+    pub anytime_count: i32,
+    pub scheduled_count: i32,
+    pub max_dueness: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -258,6 +262,8 @@ pub enum TaskStatusBucket {
     Overdue,
     DueToday,
     Upcoming,
+    Anytime,
+    Scheduled,
     Fresh,
     Snoozed,
     Paused,
@@ -270,7 +276,7 @@ pub enum TaskStatusBucket {
 #[serde(rename_all = "camelCase")]
 pub struct TaskProjection {
     pub bucket: TaskStatusBucket,
-    pub dueness: f64,
+    pub dueness: Option<f64>,
     pub next_due_date: Option<NaiveDate>,
     pub next_due_at: Option<DateTime<Utc>>,
     pub open_occurrence_count: i32,
@@ -474,7 +480,7 @@ pub struct WidgetTaskItem {
     pub title: String,
     pub area_name: Option<String>,
     pub bucket: TaskStatusBucket,
-    pub dueness: f64,
+    pub dueness: Option<f64>,
     pub next_due_date: Option<NaiveDate>,
     pub assignee_name: Option<String>,
     pub reason: String,

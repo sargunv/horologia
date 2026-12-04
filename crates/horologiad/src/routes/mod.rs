@@ -126,6 +126,7 @@ pub fn v1_router() -> Router<AppState> {
         )
         // Starlark Rules
         .route("/rules", get(rules::list).post(rules::create))
+        .route("/rules/lsp", get(crate::lsp::ws_handler))
         .route("/rules/simulate", post(rules::simulate))
         .route(
             "/rules/{id}",

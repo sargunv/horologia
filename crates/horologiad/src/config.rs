@@ -57,6 +57,15 @@ pub struct Config {
     )]
     pub oidc_auto_redirect: bool,
 
+    /// Automatically create a new household member on first OIDC sign-in (when false, admins must pre-add users)
+    #[arg(
+        long,
+        env = "HOROLOGIA_OIDC_AUTO_REGISTER",
+        default_value_t = true,
+        action = clap::ArgAction::Set
+    )]
+    pub oidc_auto_register: bool,
+
     /// Allow local username/password authentication and initial password setup
     #[arg(
         long,

@@ -75,8 +75,10 @@ fn make_user(id: &str, username: &str, display_name: &str) -> User {
         id: id.to_string(),
         username: username.to_string(),
         display_name: display_name.to_string(),
+        email: None,
         accent_color: "#3b82f6".to_string(),
         is_admin: true,
+        disabled: false,
         created_at: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
     }
 }

@@ -119,7 +119,7 @@ impl Store {
 
     pub async fn list_users(&self) -> StoreResult<Vec<User>> {
         let rows = sqlx::query(
-            "SELECT id, username, display_name, password_hash, oidc_sub, accent_color, is_admin, created_at
+            "SELECT id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at
              FROM users
              ORDER BY created_at ASC, username ASC",
         )
@@ -138,7 +138,7 @@ impl Store {
 
     pub async fn get_user_record(&self, id: &str) -> StoreResult<Option<UserRecord>> {
         let row = sqlx::query(
-            "SELECT id, username, display_name, password_hash, oidc_sub, accent_color, is_admin, created_at
+            "SELECT id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at
              FROM users
              WHERE id = ?",
         )
@@ -152,7 +152,7 @@ impl Store {
 
     pub async fn get_user_by_username(&self, username: &str) -> StoreResult<Option<UserRecord>> {
         let row = sqlx::query(
-            "SELECT id, username, display_name, password_hash, oidc_sub, accent_color, is_admin, created_at
+            "SELECT id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at
              FROM users
              WHERE username = ?",
         )
@@ -164,9 +164,27 @@ impl Store {
         row.as_ref().map(parse_user_record).transpose()
     }
 
+    pub async fn get_user_by_email(&self, email: &str) -> StoreResult<Option<UserRecord>> {
+        let trimmed = email.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let row = sqlx::query(
+            "SELECT id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at
+             FROM users
+             WHERE LOWER(email) = LOWER(?)",
+        )
+        .bind(trimmed)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        row.as_ref().map(parse_user_record).transpose()
+    }
+
     pub async fn get_user_by_oidc_sub(&self, oidc_sub: &str) -> StoreResult<Option<UserRecord>> {
         let row = sqlx::query(
-            "SELECT id, username, display_name, password_hash, oidc_sub, accent_color, is_admin, created_at
+            "SELECT id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at
              FROM users
              WHERE oidc_sub = ?",
         )
@@ -181,13 +199,15 @@ impl Store {
     pub async fn create_user(&self, input: NewUser) -> StoreResult<User> {
         let id = new_id();
         let now = Utc::now();
+        let email = normalize_email(input.email);
         sqlx::query(
-            "INSERT INTO users (id, username, display_name, password_hash, oidc_sub, accent_color, is_admin, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO users (id, username, display_name, email, password_hash, oidc_sub, accent_color, is_admin, disabled, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
         )
         .bind(&id)
         .bind(&input.username)
         .bind(&input.display_name)
+        .bind(&email)
         .bind(&input.password_hash)
         .bind(&input.oidc_sub)
         .bind(&input.accent_color)
@@ -201,8 +221,10 @@ impl Store {
             id,
             username: input.username,
             display_name: input.display_name,
+            email,
             accent_color: input.accent_color,
             is_admin: input.is_admin,
+            disabled: false,
             created_at: now,
         })
     }
@@ -213,22 +235,31 @@ impl Store {
             .await?
             .ok_or_else(|| StoreError::NotFound(format!("user {id}")))?;
 
+        let username = input.username.unwrap_or(current.user.username);
         let display_name = input.display_name.unwrap_or(current.user.display_name);
+        let email = match input.email {
+            Some(opt) => normalize_email(opt),
+            None => current.user.email,
+        };
         let accent_color = input.accent_color.unwrap_or(current.user.accent_color);
         let password_hash = input.password_hash.unwrap_or(current.password_hash);
         let oidc_sub = input.oidc_sub.unwrap_or(current.oidc_sub);
         let is_admin = input.is_admin.unwrap_or(current.user.is_admin);
+        let disabled = input.disabled.unwrap_or(current.user.disabled);
 
         sqlx::query(
             "UPDATE users
-             SET display_name = ?, accent_color = ?, password_hash = ?, oidc_sub = ?, is_admin = ?
+             SET username = ?, display_name = ?, email = ?, accent_color = ?, password_hash = ?, oidc_sub = ?, is_admin = ?, disabled = ?
              WHERE id = ?",
         )
+        .bind(&username)
         .bind(&display_name)
+        .bind(&email)
         .bind(&accent_color)
         .bind(&password_hash)
         .bind(&oidc_sub)
         .bind(bool_to_int(is_admin))
+        .bind(bool_to_int(disabled))
         .bind(id)
         .execute(&self.pool)
         .await
@@ -236,10 +267,67 @@ impl Store {
 
         Ok(User {
             id: current.user.id,
-            username: current.user.username,
+            username,
             display_name,
+            email,
             accent_color,
             is_admin,
+            disabled,
+            created_at: current.user.created_at,
+        })
+    }
+
+    /// Binds an OIDC subject to an existing user and optionally heals username, display name, or email.
+    pub async fn link_oidc_profile(
+        &self,
+        user_id: &str,
+        oidc_sub: &str,
+        username: Option<&str>,
+        display_name: Option<&str>,
+        email: Option<&str>,
+    ) -> StoreResult<User> {
+        let current = self
+            .get_user_record(user_id)
+            .await?
+            .ok_or_else(|| StoreError::NotFound(format!("user {user_id}")))?;
+
+        let next_username = username
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or(current.user.username);
+        let next_display_name = display_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or(current.user.display_name);
+        let next_email = match email {
+            Some(raw) => normalize_email(Some(raw.to_string())).or(current.user.email),
+            None => current.user.email,
+        };
+
+        sqlx::query(
+            "UPDATE users
+             SET oidc_sub = ?, username = ?, display_name = ?, email = ?
+             WHERE id = ?",
+        )
+        .bind(oidc_sub)
+        .bind(&next_username)
+        .bind(&next_display_name)
+        .bind(&next_email)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        Ok(User {
+            id: current.user.id,
+            username: next_username,
+            display_name: next_display_name,
+            email: next_email,
+            accent_color: current.user.accent_color,
+            is_admin: current.user.is_admin,
+            disabled: current.user.disabled,
             created_at: current.user.created_at,
         })
     }
@@ -310,10 +398,10 @@ impl Store {
         now: DateTime<Utc>,
     ) -> StoreResult<Option<User>> {
         let row = sqlx::query(
-            "SELECT u.id, u.username, u.display_name, u.password_hash, u.oidc_sub, u.accent_color, u.is_admin, u.created_at
+            "SELECT u.id, u.username, u.display_name, u.email, u.password_hash, u.oidc_sub, u.accent_color, u.is_admin, u.disabled, u.created_at
              FROM sessions s
              INNER JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = ? AND s.expires_at > ?",
+             WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0",
         )
         .bind(token_hash)
         .bind(fmt_dt(now))
@@ -403,12 +491,13 @@ impl Store {
         let row = sqlx::query(
             "SELECT
                 u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
-                u.accent_color AS u_accent_color, u.is_admin AS u_is_admin, u.created_at AS u_created_at,
+                u.email AS u_email, u.accent_color AS u_accent_color, u.is_admin AS u_is_admin,
+                u.disabled AS u_disabled, u.created_at AS u_created_at,
                 t.id AS t_id, t.user_id AS t_user_id, t.name AS t_name, t.prefix AS t_prefix,
                 t.last_used_at AS t_last_used_at, t.created_at AS t_created_at
              FROM api_tokens t
              INNER JOIN users u ON u.id = t.user_id
-             WHERE t.token_hash = ?",
+             WHERE t.token_hash = ? AND u.disabled = 0",
         )
         .bind(token_hash)
         .fetch_optional(&self.pool)
@@ -423,8 +512,10 @@ impl Store {
             id: r.try_get("u_id")?,
             username: r.try_get("u_username")?,
             display_name: r.try_get("u_display_name")?,
+            email: r.try_get("u_email")?,
             accent_color: r.try_get("u_accent_color")?,
             is_admin: r.try_get::<i64, _>("u_is_admin")? != 0,
+            disabled: r.try_get::<i64, _>("u_disabled")? != 0,
             created_at: parse_dt(&r.try_get::<String, _>("u_created_at")?)?,
         };
         let last_used_raw: Option<String> = r.try_get("t_last_used_at")?;
@@ -1620,14 +1711,21 @@ fn str_to_rule_mode(s: &str) -> StoreResult<RuleMode> {
     }
 }
 
+fn normalize_email(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+}
+
 fn parse_user_record(row: &SqliteRow) -> StoreResult<UserRecord> {
     let created_raw: String = row.try_get("created_at")?;
     let user = User {
         id: row.try_get("id")?,
         username: row.try_get("username")?,
         display_name: row.try_get("display_name")?,
+        email: row.try_get("email")?,
         accent_color: row.try_get("accent_color")?,
         is_admin: row.try_get::<i64, _>("is_admin")? != 0,
+        disabled: row.try_get::<i64, _>("disabled")? != 0,
         created_at: parse_dt(&created_raw)?,
     };
     Ok(UserRecord {
@@ -1813,6 +1911,7 @@ mod tests {
             .create_user(NewUser {
                 username: "alice".into(),
                 display_name: "Alice".into(),
+                email: Some("Alice@Example.com".into()),
                 password_hash: Some("hash1".into()),
                 oidc_sub: Some("oidc-alice".into()),
                 accent_color: "#3b82f6".into(),
@@ -1820,7 +1919,19 @@ mod tests {
             })
             .await
             .unwrap();
+        assert_eq!(alice.email.as_deref(), Some("alice@example.com"));
+        assert!(!alice.disabled);
         assert_eq!(store.count_users().await.unwrap(), 1);
+        assert_eq!(
+            store
+                .get_user_by_email("ALICE@example.com")
+                .await
+                .unwrap()
+                .unwrap()
+                .user
+                .id,
+            alice.id
+        );
         assert_eq!(
             store
                 .get_user_by_oidc_sub("oidc-alice")
@@ -1837,6 +1948,7 @@ mod tests {
             .create_user(NewUser {
                 username: "alice".into(),
                 display_name: "Alice 2".into(),
+                email: None,
                 password_hash: None,
                 oidc_sub: None,
                 accent_color: "#000000".into(),
@@ -1844,6 +1956,20 @@ mod tests {
             })
             .await;
         assert!(matches!(dup, Err(StoreError::Conflict(_))));
+
+        // Duplicate email -> Conflict
+        let dup_email = store
+            .create_user(NewUser {
+                username: "alice2".into(),
+                display_name: "Alice 2".into(),
+                email: Some("alice@example.com".into()),
+                password_hash: None,
+                oidc_sub: None,
+                accent_color: "#000000".into(),
+                is_admin: false,
+            })
+            .await;
+        assert!(matches!(dup_email, Err(StoreError::Conflict(_))));
 
         // Sessions
         let now = Utc::now();
@@ -1908,6 +2034,7 @@ mod tests {
             .create_user(NewUser {
                 username: "bob".into(),
                 display_name: "Bob".into(),
+                email: None,
                 password_hash: None,
                 oidc_sub: None,
                 accent_color: "#10b981".into(),
@@ -2155,6 +2282,124 @@ mod tests {
                 .await
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn disabled_user_rejected_for_sessions_and_tokens_and_oidc_profile_linking() {
+        let store = Store::connect_in_memory().await.unwrap();
+
+        let pre = store
+            .create_user(NewUser {
+                username: "oidc-a1b2c3d4".into(),
+                display_name: "oidc-a1b2c3d4".into(),
+                email: None,
+                password_hash: None,
+                oidc_sub: None,
+                accent_color: "#2F6F4E".into(),
+                is_admin: false,
+            })
+            .await
+            .unwrap();
+
+        // Link OIDC profile, healing username, display_name, and backfilling email
+        let linked = store
+            .link_oidc_profile(
+                &pre.id,
+                "sub-123",
+                Some("claire"),
+                Some("Claire"),
+                Some("Claire@Home.Local"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(linked.username, "claire");
+        assert_eq!(linked.display_name, "Claire");
+        assert_eq!(linked.email.as_deref(), Some("claire@home.local"));
+
+        let rec = store
+            .get_user_by_oidc_sub("sub-123")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(rec.user.id, pre.id);
+
+        // Update username + disable user
+        let now = Utc::now();
+        store
+            .create_session(&pre.id, "sess-claire", now + ChronoDuration::hours(1))
+            .await
+            .unwrap();
+        store
+            .create_api_token(&pre.id, "CLI", "horo_1234", "tok-claire")
+            .await
+            .unwrap();
+
+        assert!(
+            store
+                .get_user_by_session_token_hash("sess-claire", now)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            store
+                .get_user_by_api_token_hash("tok-claire")
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        let updated = store
+            .update_user(
+                &pre.id,
+                UpdateUser {
+                    username: Some("claire_m".into()),
+                    disabled: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.username, "claire_m");
+        assert!(updated.disabled);
+
+        // Both session and API token lookups reject disabled users
+        assert!(
+            store
+                .get_user_by_session_token_hash("sess-claire", now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .get_user_by_api_token_hash("tok-claire")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Re-enabling restores access
+        let reenabled = store
+            .update_user(
+                &pre.id,
+                UpdateUser {
+                    disabled: Some(false),
+                    email: Some(None),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!reenabled.disabled);
+        assert_eq!(reenabled.email, None);
+        assert!(
+            store
+                .get_user_by_session_token_hash("sess-claire", now)
+                .await
+                .unwrap()
+                .is_some()
         );
     }
 }

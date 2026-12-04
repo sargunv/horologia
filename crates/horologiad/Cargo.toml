@@ -14,6 +14,7 @@ base64.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 clap.workspace = true
+futures-util.workspace = true
 hex.workspace = true
 horologia-core.workspace = true
 horologia-starlark.workspace = true

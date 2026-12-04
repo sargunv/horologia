@@ -1,0 +1,3 @@
+ALTER TABLE users ADD COLUMN email TEXT;
+ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX idx_users_email ON users(email) WHERE email IS NOT NULL;

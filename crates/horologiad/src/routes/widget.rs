@@ -108,10 +108,7 @@ pub async fn summary(
         .filter(|t| {
             matches!(
                 t.projection.bucket,
-                TaskStatusBucket::Overdue
-                    | TaskStatusBucket::DueToday
-                    | TaskStatusBucket::Upcoming
-                    | TaskStatusBucket::Fresh
+                TaskStatusBucket::Overdue | TaskStatusBucket::DueToday | TaskStatusBucket::Upcoming
             )
         })
         .take(limit)

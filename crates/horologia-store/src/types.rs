@@ -23,6 +23,7 @@ pub struct SessionRecord {
 pub struct NewUser {
     pub username: String,
     pub display_name: String,
+    pub email: Option<String>,
     pub password_hash: Option<String>,
     pub oidc_sub: Option<String>,
     pub accent_color: String,
@@ -31,11 +32,14 @@ pub struct NewUser {
 
 #[derive(Debug, Clone, Default)]
 pub struct UpdateUser {
+    pub username: Option<String>,
     pub display_name: Option<String>,
+    pub email: Option<Option<String>>,
     pub accent_color: Option<String>,
     pub password_hash: Option<Option<String>>,
     pub oidc_sub: Option<Option<String>>,
     pub is_admin: Option<bool>,
+    pub disabled: Option<bool>,
 }
 
 #[derive(Debug, Clone)]

@@ -66,7 +66,9 @@ pub async fn list(
         task_count: i32,
         due_count: i32,
         overdue_count: i32,
-        max_dueness: f64,
+        anytime_count: i32,
+        scheduled_count: i32,
+        max_dueness: Option<f64>,
     }
 
     let mut stats_by_area: HashMap<&str, AreaStats> = HashMap::new();
@@ -80,20 +82,33 @@ pub async fn list(
             .unwrap_or(&[]);
         let proj = project_task(task, task_events, &away, now, tz);
 
+        if proj.bucket == TaskStatusBucket::Completed {
+            continue;
+        }
+
         let entry = stats_by_area.entry(area_id.as_str()).or_default();
         entry.task_count += 1;
         match proj.bucket {
             TaskStatusBucket::Overdue => {
                 entry.overdue_count += 1;
                 entry.due_count += 1;
+                entry.scheduled_count += 1;
             }
             TaskStatusBucket::DueToday => {
                 entry.due_count += 1;
+                entry.scheduled_count += 1;
             }
-            _ => {}
+            TaskStatusBucket::Anytime => {
+                entry.anytime_count += 1;
+            }
+            _ => {
+                entry.scheduled_count += 1;
+            }
         }
-        if proj.dueness.is_finite() && proj.dueness > entry.max_dueness {
-            entry.max_dueness = proj.dueness;
+        if let Some(d) = proj.dueness
+            && d.is_finite()
+        {
+            entry.max_dueness = Some(entry.max_dueness.map_or(d, |cur| cur.max(d)));
         }
     }
 
@@ -106,6 +121,8 @@ pub async fn list(
                 task_count: stats.task_count,
                 due_count: stats.due_count,
                 overdue_count: stats.overdue_count,
+                anytime_count: stats.anytime_count,
+                scheduled_count: stats.scheduled_count,
                 max_dueness: stats.max_dueness,
             }
         })

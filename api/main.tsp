@@ -32,23 +32,29 @@ model User {
   id: string;
   username: string;
   displayName: string;
+  email: string | null;
   accentColor: string;
   isAdmin: boolean;
+  disabled: boolean;
   createdAt: utcDateTime;
 }
 
 model UserCreate {
   username: string;
   displayName: string;
+  email?: string | null;
   password?: string;
   accentColor?: string;
   isAdmin?: boolean;
 }
 
 model UserUpdate {
+  username?: string;
   displayName?: string;
+  email?: string | null;
   accentColor?: string;
   password?: string;
+  disabled?: boolean;
 }
 
 model AuthStatus {
@@ -111,7 +117,9 @@ model AreaSummary {
   taskCount: int32;
   dueCount: int32;
   overdueCount: int32;
-  maxDueness: float64;
+  anytimeCount: int32;
+  scheduledCount: int32;
+  maxDueness: float64 | null;
 }
 
 model AreaCreate {
@@ -312,6 +320,8 @@ enum TaskStatusBucket {
   overdue,
   due_today,
   upcoming,
+  anytime,
+  scheduled,
   fresh,
   snoozed,
   paused,
@@ -322,7 +332,7 @@ enum TaskStatusBucket {
 
 model TaskProjection {
   bucket: TaskStatusBucket;
-  dueness: float64;
+  dueness: float64 | null;
   nextDueDate: plainDate | null;
   nextDueAt: utcDateTime | null;
   openOccurrenceCount: int32;
@@ -571,7 +581,7 @@ model WidgetTaskItem {
   title: string;
   areaName: string | null;
   bucket: TaskStatusBucket;
-  dueness: float64;
+  dueness: float64 | null;
   nextDueDate: plainDate | null;
   assigneeName: string | null;
   reason: string;

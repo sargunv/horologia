@@ -152,6 +152,14 @@ fn pluralize(n: i64, singular: &'static str, plural: &'static str) -> &'static s
     if n == 1 { singular } else { plural }
 }
 
+fn format_days_until(days_until: i64) -> String {
+    if days_until == 1 {
+        "Tomorrow".to_string()
+    } else {
+        format!("in {days_until}d")
+    }
+}
+
 /// Merges overlapping or adjacent `AwayPeriod`s into sorted disjoint `(start, end)` inclusive ranges.
 fn merge_away_periods(periods: &[AwayPeriod]) -> Vec<(NaiveDate, NaiveDate)> {
     let mut ranges: Vec<(NaiveDate, NaiveDate)> = periods
@@ -631,7 +639,7 @@ pub fn project_task(
         .collect();
 
     let base_projection = |bucket: TaskStatusBucket,
-                           dueness: f64,
+                           dueness: Option<f64>,
                            next_due_date: Option<NaiveDate>,
                            next_due_at: Option<DateTime<Utc>>,
                            open_occurrence_dates: Vec<NaiveDate>,
@@ -652,7 +660,7 @@ pub fn project_task(
     if task.archived_at.is_some() {
         return base_projection(
             TaskStatusBucket::Completed,
-            0.0,
+            None,
             None,
             None,
             Vec::new(),
@@ -664,7 +672,7 @@ pub fn project_task(
     if task.paused {
         return base_projection(
             TaskStatusBucket::Paused,
-            0.0,
+            None,
             None,
             None,
             Vec::new(),
@@ -679,7 +687,7 @@ pub fn project_task(
         let until_date = local_date_in_tz(until, tz);
         return base_projection(
             TaskStatusBucket::Snoozed,
-            0.0,
+            None,
             Some(until_date),
             Some(until),
             Vec::new(),
@@ -698,25 +706,21 @@ pub fn project_task(
                 let dueness = calendar_or_once_dueness(override_date, today, lead_days, 1);
                 return base_projection(
                     TaskStatusBucket::Overdue,
-                    dueness,
+                    Some(dueness),
                     Some(override_date),
                     Some(override_at),
                     vec![override_date],
-                    format!(
-                        "Scheduled override overdue by {} {}",
-                        late,
-                        pluralize(late, "day", "days")
-                    ),
+                    format!("{late}d late"),
                 );
             } else if override_date == today {
                 let dueness = if override_at <= now { 1.0 } else { 0.9 };
                 return base_projection(
                     TaskStatusBucket::DueToday,
-                    dueness,
+                    Some(dueness),
                     Some(override_date),
                     Some(override_at),
                     vec![override_date],
-                    "Scheduled today".to_string(),
+                    "Today".to_string(),
                 );
             } else {
                 let days_until = (override_date - today).num_days();
@@ -724,19 +728,15 @@ pub fn project_task(
                 let bucket = if days_until <= lead_days as i64 {
                     TaskStatusBucket::Upcoming
                 } else {
-                    TaskStatusBucket::Fresh
+                    TaskStatusBucket::Scheduled
                 };
                 return base_projection(
                     bucket,
-                    dueness,
+                    Some(dueness),
                     Some(override_date),
                     Some(override_at),
                     Vec::new(),
-                    format!(
-                        "Scheduled in {} {}",
-                        days_until,
-                        pluralize(days_until, "day", "days")
-                    ),
+                    format_days_until(days_until),
                 );
             }
         }
@@ -752,7 +752,7 @@ pub fn project_task(
                 };
                 return base_projection(
                     TaskStatusBucket::Completed,
-                    0.0,
+                    None,
                     None,
                     None,
                     Vec::new(),
@@ -762,12 +762,12 @@ pub fn project_task(
 
             let Some(due_date) = *due else {
                 return base_projection(
-                    TaskStatusBucket::Fresh,
-                    0.0,
+                    TaskStatusBucket::Anytime,
+                    None,
                     None,
                     None,
                     Vec::new(),
-                    "No due date".to_string(),
+                    String::new(),
                 );
             };
 
@@ -777,20 +777,20 @@ pub fn project_task(
                 let dueness = calendar_or_once_dueness(due_date, today, lead_days, 1);
                 base_projection(
                     TaskStatusBucket::Overdue,
-                    dueness,
+                    Some(dueness),
                     Some(due_date),
                     None,
                     vec![due_date],
-                    format!("Overdue by {} {}", late, pluralize(late, "day", "days")),
+                    format!("{late}d late"),
                 )
             } else if due_date == today {
                 base_projection(
                     TaskStatusBucket::DueToday,
-                    1.0,
+                    Some(1.0),
                     Some(due_date),
                     None,
                     vec![due_date],
-                    "Due today".to_string(),
+                    "Today".to_string(),
                 )
             } else {
                 let days_until = (due_date - today).num_days();
@@ -798,19 +798,15 @@ pub fn project_task(
                 let bucket = if days_until <= lead_days as i64 {
                     TaskStatusBucket::Upcoming
                 } else {
-                    TaskStatusBucket::Fresh
+                    TaskStatusBucket::Scheduled
                 };
                 base_projection(
                     bucket,
-                    dueness,
+                    Some(dueness),
                     Some(due_date),
                     None,
                     Vec::new(),
-                    format!(
-                        "Due in {} {}",
-                        days_until,
-                        pluralize(days_until, "day", "days")
-                    ),
+                    format_days_until(days_until),
                 )
             }
         }
@@ -823,7 +819,7 @@ pub fn project_task(
                 let next_start = next_season_start(today, season);
                 return base_projection(
                     TaskStatusBucket::DormantSeason,
-                    0.0,
+                    None,
                     Some(next_start),
                     None,
                     Vec::new(),
@@ -935,11 +931,11 @@ pub fn project_task(
             if let Some(ap) = active_away {
                 return base_projection(
                     TaskStatusBucket::PausedAway,
-                    dueness,
+                    None,
                     Some(due),
                     None,
                     Vec::new(),
-                    format!("Paused while away ({})", ap.label),
+                    format!("Paused · {}", ap.label),
                 );
             }
 
@@ -947,20 +943,20 @@ pub fn project_task(
                 let late = (today - due).num_days();
                 base_projection(
                     TaskStatusBucket::Overdue,
-                    dueness,
+                    Some(dueness),
                     Some(due),
                     None,
                     vec![due],
-                    format!("Overdue by {} {}", late, pluralize(late, "day", "days")),
+                    format!("{late}d late"),
                 )
             } else if today == due {
                 base_projection(
                     TaskStatusBucket::DueToday,
-                    dueness.max(1.0),
+                    Some(dueness.max(1.0)),
                     Some(due),
                     None,
                     vec![due],
-                    "Due today".to_string(),
+                    "Today".to_string(),
                 )
             } else {
                 let days_until = (due - today).num_days();
@@ -976,15 +972,11 @@ pub fn project_task(
                 };
                 base_projection(
                     bucket,
-                    dueness,
+                    Some(dueness),
                     Some(due),
                     None,
                     Vec::new(),
-                    format!(
-                        "Due in {} {}",
-                        days_until,
-                        pluralize(days_until, "day", "days")
-                    ),
+                    format_days_until(days_until),
                 )
             }
         }
@@ -1003,7 +995,7 @@ pub fn project_task(
                         .or(Some(next_start));
                 return base_projection(
                     TaskStatusBucket::DormantSeason,
-                    0.0,
+                    None,
                     next_due,
                     None,
                     Vec::new(),
@@ -1027,11 +1019,11 @@ pub fn project_task(
                 );
                 return base_projection(
                     TaskStatusBucket::PausedAway,
-                    0.0,
+                    None,
                     next_after_away,
                     None,
                     Vec::new(),
-                    format!("Paused while away ({})", ap.label),
+                    format!("Paused · {}", ap.label),
                 );
             }
 
@@ -1078,18 +1070,13 @@ pub fn project_task(
                         if oldest < today {
                             let late = (today - oldest).num_days();
                             let reason = if open_count > 1 {
-                                format!(
-                                    "{} open occurrences (oldest {} {} overdue)",
-                                    open_count,
-                                    late,
-                                    pluralize(late, "day", "days")
-                                )
+                                format!("{open_count} owed · {late}d late")
                             } else {
-                                format!("Overdue by {} {}", late, pluralize(late, "day", "days"))
+                                format!("{late}d late")
                             };
                             base_projection(
                                 TaskStatusBucket::Overdue,
-                                dueness,
+                                Some(dueness),
                                 Some(oldest),
                                 None,
                                 open_dates,
@@ -1098,11 +1085,11 @@ pub fn project_task(
                         } else {
                             base_projection(
                                 TaskStatusBucket::DueToday,
-                                dueness,
+                                Some(dueness),
                                 Some(oldest),
                                 None,
                                 open_dates,
-                                "Due today".to_string(),
+                                "Today".to_string(),
                             )
                         }
                     } else if let Some(future_due) = next_future_slot {
@@ -1111,28 +1098,24 @@ pub fn project_task(
                         let bucket = if days_until <= lead_days as i64 {
                             TaskStatusBucket::Upcoming
                         } else {
-                            TaskStatusBucket::Fresh
+                            TaskStatusBucket::Scheduled
                         };
                         base_projection(
                             bucket,
-                            dueness,
+                            Some(dueness),
                             Some(future_due),
                             None,
                             Vec::new(),
-                            format!(
-                                "Due in {} {}",
-                                days_until,
-                                pluralize(days_until, "day", "days")
-                            ),
+                            format_days_until(days_until),
                         )
                     } else {
                         base_projection(
-                            TaskStatusBucket::Fresh,
-                            0.0,
+                            TaskStatusBucket::Scheduled,
+                            None,
                             None,
                             None,
                             Vec::new(),
-                            "No upcoming occurrences".to_string(),
+                            "No upcoming".to_string(),
                         )
                     }
                 }
@@ -1163,20 +1146,20 @@ pub fn project_task(
                             let dueness = calendar_or_once_dueness(due, today, lead_days, 1);
                             base_projection(
                                 TaskStatusBucket::Overdue,
-                                dueness,
+                                Some(dueness),
                                 Some(due),
                                 None,
                                 vec![due],
-                                format!("Overdue by {} {}", late, pluralize(late, "day", "days")),
+                                format!("{late}d late"),
                             )
                         }
                         Some(due) if due == today => base_projection(
                             TaskStatusBucket::DueToday,
-                            1.0,
+                            Some(1.0),
                             Some(due),
                             None,
                             vec![due],
-                            "Due today".to_string(),
+                            "Today".to_string(),
                         ),
                         Some(due) => {
                             let days_until = (due - today).num_days();
@@ -1184,28 +1167,24 @@ pub fn project_task(
                             let bucket = if days_until <= lead_days as i64 {
                                 TaskStatusBucket::Upcoming
                             } else {
-                                TaskStatusBucket::Fresh
+                                TaskStatusBucket::Scheduled
                             };
                             base_projection(
                                 bucket,
-                                dueness,
+                                Some(dueness),
                                 Some(due),
                                 None,
                                 Vec::new(),
-                                format!(
-                                    "Due in {} {}",
-                                    days_until,
-                                    pluralize(days_until, "day", "days")
-                                ),
+                                format_days_until(days_until),
                             )
                         }
                         None => base_projection(
-                            TaskStatusBucket::Fresh,
-                            0.0,
+                            TaskStatusBucket::Scheduled,
+                            None,
                             None,
                             None,
                             Vec::new(),
-                            "No upcoming occurrences".to_string(),
+                            "No upcoming".to_string(),
                         ),
                     }
                 }
@@ -1274,20 +1253,20 @@ pub fn project_task(
                                 .max(0);
                             base_projection(
                                 TaskStatusBucket::Overdue,
-                                dueness,
+                                Some(dueness),
                                 Some(due),
                                 None,
                                 vec![due],
-                                format!("In grace window ({}h remaining)", remaining_hours),
+                                format!("{remaining_hours}h grace left"),
                             )
                         }
                         Some(due) if due == today => base_projection(
                             TaskStatusBucket::DueToday,
-                            1.0,
+                            Some(1.0),
                             Some(due),
                             None,
                             vec![due],
-                            "Due today".to_string(),
+                            "Today".to_string(),
                         ),
                         Some(due) => {
                             let days_until = (due - today).num_days();
@@ -1295,28 +1274,24 @@ pub fn project_task(
                             let bucket = if days_until <= lead_days as i64 {
                                 TaskStatusBucket::Upcoming
                             } else {
-                                TaskStatusBucket::Fresh
+                                TaskStatusBucket::Scheduled
                             };
                             base_projection(
                                 bucket,
-                                dueness,
+                                Some(dueness),
                                 Some(due),
                                 None,
                                 Vec::new(),
-                                format!(
-                                    "Due in {} {}",
-                                    days_until,
-                                    pluralize(days_until, "day", "days")
-                                ),
+                                format_days_until(days_until),
                             )
                         }
                         None => base_projection(
-                            TaskStatusBucket::Fresh,
-                            0.0,
+                            TaskStatusBucket::Scheduled,
+                            None,
                             None,
                             None,
                             Vec::new(),
-                            "No upcoming occurrences".to_string(),
+                            "No upcoming".to_string(),
                         ),
                     }
                 }
@@ -1356,7 +1331,8 @@ fn format_duration(d: CalendarDuration) -> String {
     }
 }
 
-fn describe_schedule(schedule: &Schedule, modifiers: &TaskModifiers) -> String {
+/// Formats a human-readable summary of a task's schedule and modifiers.
+pub fn describe_schedule(schedule: &Schedule, modifiers: &TaskModifiers) -> String {
     let mut parts: Vec<String> = Vec::new();
     match schedule {
         Schedule::Once { due } => match due {
@@ -1746,21 +1722,27 @@ fn bucket_priority(bucket: TaskStatusBucket) -> u8 {
         TaskStatusBucket::Overdue => 0,
         TaskStatusBucket::DueToday => 1,
         TaskStatusBucket::Upcoming => 2,
-        TaskStatusBucket::Fresh => 3,
-        TaskStatusBucket::Snoozed => 4,
-        TaskStatusBucket::DormantSeason | TaskStatusBucket::PausedAway => 5,
-        TaskStatusBucket::Paused => 6,
-        TaskStatusBucket::Completed => 7,
+        TaskStatusBucket::Anytime => 3,
+        TaskStatusBucket::Scheduled => 4,
+        TaskStatusBucket::Fresh => 5,
+        TaskStatusBucket::Snoozed => 6,
+        TaskStatusBucket::DormantSeason => 7,
+        TaskStatusBucket::PausedAway => 8,
+        TaskStatusBucket::Paused => 9,
+        TaskStatusBucket::Completed => 10,
     }
 }
 
-fn sanitize_dueness(v: f64) -> f64 {
-    if v.is_nan() { 0.0 } else { v }
+fn sanitize_dueness(v: Option<f64>) -> f64 {
+    match v {
+        Some(x) if !x.is_nan() => x,
+        _ => -1.0,
+    }
 }
 
 /// Calm deterministic priority sort for projected tasks:
 /// Overdue -> DueToday -> Upcoming (by descending dueness & earliest due date),
-/// then Fresh, Snoozed, Dormant/Away, Paused, Completed.
+/// then Anytime (by created_at ASC), Scheduled, Fresh, Snoozed, DormantSeason, PausedAway, Paused, Completed.
 pub fn sort_projected_tasks(tasks: &mut [TaskWithProjection]) {
     tasks.sort_by(|a, b| {
         let pa = &a.projection;
@@ -1772,8 +1754,17 @@ pub fn sort_projected_tasks(tasks: &mut [TaskWithProjection]) {
             return tier_a.cmp(&tier_b);
         }
 
+        if pa.bucket == TaskStatusBucket::Anytime {
+            return a
+                .task
+                .created_at
+                .cmp(&b.task.created_at)
+                .then_with(|| a.task.title.cmp(&b.task.title))
+                .then_with(|| a.task.id.cmp(&b.task.id));
+        }
+
         // For Overdue/DueToday/Upcoming: highest dueness first, then earliest due date.
-        // For Fresh/Snoozed/Dormant/Away: earliest due date first, then highest dueness.
+        // For Scheduled/Fresh/Snoozed/Dormant/Away/Paused/Completed: earliest due date first, then highest dueness.
         let cmp = if tier_a <= 2 {
             sanitize_dueness(pb.dueness)
                 .total_cmp(&sanitize_dueness(pa.dueness))
@@ -1864,27 +1855,39 @@ mod tests {
             due: Some(date(2026, 3, 10)),
         });
 
-        // Far out -> Fresh
+        // Far out -> Scheduled (not Fresh)
         let p = project_task(&task, &[], &[], dt_utc(2026, 3, 1, 10, 0), UTC);
-        assert_eq!(p.bucket, TaskStatusBucket::Fresh);
+        assert_eq!(p.bucket, TaskStatusBucket::Scheduled);
+        assert!(p.dueness.is_some());
         assert_eq!(p.next_due_date, Some(date(2026, 3, 10)));
+        assert_eq!(p.reason, "in 9d");
 
         // Within default lead_days (3) -> Upcoming
         let p = project_task(&task, &[], &[], dt_utc(2026, 3, 8, 10, 0), UTC);
         assert_eq!(p.bucket, TaskStatusBucket::Upcoming);
-        assert!(p.dueness > 0.0 && p.dueness < 1.0);
+        let d = p.dueness.expect("upcoming dueness");
+        assert!(d > 0.0 && d < 1.0);
+        assert_eq!(p.reason, "in 2d");
+
+        // Tomorrow -> Upcoming with "Tomorrow"
+        let p = project_task(&task, &[], &[], dt_utc(2026, 3, 9, 10, 0), UTC);
+        assert_eq!(p.bucket, TaskStatusBucket::Upcoming);
+        assert_eq!(p.reason, "Tomorrow");
 
         // On due date -> DueToday
         let p = project_task(&task, &[], &[], dt_utc(2026, 3, 10, 10, 0), UTC);
         assert_eq!(p.bucket, TaskStatusBucket::DueToday);
+        assert_eq!(p.dueness, Some(1.0));
         assert_eq!(p.open_occurrence_count, 1);
+        assert_eq!(p.reason, "Today");
 
         // Past due -> Overdue
         let p = project_task(&task, &[], &[], dt_utc(2026, 3, 12, 10, 0), UTC);
         assert_eq!(p.bucket, TaskStatusBucket::Overdue);
-        assert!(p.dueness > 1.0);
+        assert!(p.dueness.unwrap() > 1.0);
+        assert_eq!(p.reason, "2d late");
 
-        // Completed -> Completed
+        // Completed -> Completed with dueness None
         let ev = make_event(TaskEventKind::Completed, dt_utc(2026, 3, 12, 11, 0), None);
         let p = project_task(
             &task,
@@ -1894,6 +1897,7 @@ mod tests {
             UTC,
         );
         assert_eq!(p.bucket, TaskStatusBucket::Completed);
+        assert_eq!(p.dueness, None);
         assert_eq!(p.last_completed_at, Some(dt_utc(2026, 3, 12, 11, 0)));
         assert_eq!(p.last_completed_by.as_deref(), Some("user-a"));
 
@@ -1904,11 +1908,13 @@ mod tests {
         assert_eq!(p.bucket, TaskStatusBucket::Overdue);
         assert_eq!(p.last_completed_at, None);
 
-        // No due date -> Fresh
+        // No due date -> Anytime with dueness None and empty reason
         let undated = make_task(Schedule::Once { due: None });
         let p = project_task(&undated, &[], &[], dt_utc(2026, 3, 12, 12, 0), UTC);
-        assert_eq!(p.bucket, TaskStatusBucket::Fresh);
+        assert_eq!(p.bucket, TaskStatusBucket::Anytime);
+        assert_eq!(p.dueness, None);
         assert_eq!(p.next_due_date, None);
+        assert_eq!(p.reason, "");
     }
 
     #[test]
@@ -1931,8 +1937,9 @@ mod tests {
             UTC,
         );
         assert_eq!(p.bucket, TaskStatusBucket::Fresh);
-        assert!((p.dueness - 0.5).abs() < 1e-9);
+        assert!((p.dueness.unwrap() - 0.5).abs() < 1e-9);
         assert_eq!(p.next_due_date, Some(date(2026, 2, 11)));
+        assert_eq!(p.reason, "in 5d");
         assert_eq!(p.last_completed_at, None); // Skip does not fake completion
 
         // 8 days later -> dueness 0.8 >= 0.75 -> Upcoming
@@ -1944,7 +1951,7 @@ mod tests {
             UTC,
         );
         assert_eq!(p.bucket, TaskStatusBucket::Upcoming);
-        assert!((p.dueness - 0.8).abs() < 1e-9);
+        assert!((p.dueness.unwrap() - 0.8).abs() < 1e-9);
 
         // 10 days later -> DueToday
         let p = project_task(
@@ -1955,12 +1962,14 @@ mod tests {
             UTC,
         );
         assert_eq!(p.bucket, TaskStatusBucket::DueToday);
-        assert!((p.dueness - 1.0).abs() < 1e-9);
+        assert!((p.dueness.unwrap() - 1.0).abs() < 1e-9);
+        assert_eq!(p.reason, "Today");
 
         // 15 days later -> Overdue, dueness 1.5
         let p = project_task(&task, &[ev], &[], dt_utc(2026, 2, 16, 10, 0), UTC);
         assert_eq!(p.bucket, TaskStatusBucket::Overdue);
-        assert!((p.dueness - 1.5).abs() < 1e-9);
+        assert!((p.dueness.unwrap() - 1.5).abs() < 1e-9);
+        assert_eq!(p.reason, "5d late");
     }
 
     #[test]
@@ -2064,7 +2073,7 @@ mod tests {
         let p = project_task(&lawn, &[], &[], dt_utc(2026, 2, 10, 12, 0), UTC);
         assert_eq!(p.bucket, TaskStatusBucket::DormantSeason);
         assert_eq!(p.next_due_date, Some(date(2026, 4, 15)));
-        assert_eq!(p.dueness, 0.0);
+        assert_eq!(p.dueness, None);
         assert_eq!(p.reason, "Dormant until Apr 15");
 
         // Wakes cleanly on Apr 15 without winter overdue debt
@@ -2124,7 +2133,7 @@ mod tests {
             created_at: dt_utc(2026, 4, 1, 0, 0),
         }];
 
-        // During away period (May 4): PausedAway, dueness frozen at 1/7 (only May 2 elapsed).
+        // During away period (May 4): PausedAway, dueness None, shifted due date preserved.
         let p = project_task(
             &task,
             std::slice::from_ref(&ev),
@@ -2133,11 +2142,11 @@ mod tests {
             UTC,
         );
         assert_eq!(p.bucket, TaskStatusBucket::PausedAway);
-        assert!(p.reason.contains("Japan trip"));
-        assert!((p.dueness - (1.0 / 7.0)).abs() < 1e-9);
+        assert_eq!(p.reason, "Paused · Japan trip");
+        assert_eq!(p.dueness, None);
         assert_eq!(p.next_due_date, Some(date(2026, 5, 11)));
 
-        // Still frozen on May 5: dueness remains 1/7.
+        // Still frozen on May 5: PausedAway with dueness None.
         let p = project_task(
             &task,
             std::slice::from_ref(&ev),
@@ -2146,7 +2155,7 @@ mod tests {
             UTC,
         );
         assert_eq!(p.bucket, TaskStatusBucket::PausedAway);
-        assert!((p.dueness - (1.0 / 7.0)).abs() < 1e-9);
+        assert_eq!(p.dueness, None);
 
         // After returning on May 8 (original due date): only 4 effective days elapsed -> Fresh!
         let p = project_task(
@@ -2157,12 +2166,12 @@ mod tests {
             UTC,
         );
         assert_eq!(p.bucket, TaskStatusBucket::Fresh);
-        assert!((p.dueness - (4.0 / 7.0)).abs() < 1e-9);
+        assert!((p.dueness.unwrap() - (4.0 / 7.0)).abs() < 1e-9);
 
         // On May 11 (shifted due date): 7 effective days -> DueToday!
         let p = project_task(&task, &[ev], &away, dt_utc(2026, 5, 11, 12, 0), UTC);
         assert_eq!(p.bucket, TaskStatusBucket::DueToday);
-        assert!((p.dueness - 1.0).abs() < 1e-9);
+        assert!((p.dueness.unwrap() - 1.0).abs() < 1e-9);
     }
 
     #[test]
@@ -2339,7 +2348,8 @@ mod tests {
             Some(date(2026, 1, 1)),
         );
         let p = project_task(&hvac, &[done_late], &[], dt_utc(2026, 3, 15, 12, 0), UTC);
-        assert_eq!(p.bucket, TaskStatusBucket::Fresh);
+        assert_eq!(p.bucket, TaskStatusBucket::Scheduled);
+        assert!(p.dueness.is_some());
         assert_eq!(p.next_due_date, Some(date(2026, 4, 1)));
 
         // Expire: trash night Tuesday with 12h grace
@@ -2361,9 +2371,9 @@ mod tests {
         assert_eq!(p.bucket, TaskStatusBucket::Overdue);
         assert_eq!(p.next_due_date, Some(date(2026, 5, 5)));
 
-        // Wed May 6 at 12:01 -> Expired, rolls cleanly to Tue May 12
+        // Wed May 6 at 12:01 -> Expired, rolls cleanly to Tue May 12 -> Scheduled
         let p = project_task(&trash, &[], &[], dt_utc(2026, 5, 6, 12, 1), UTC);
-        assert_eq!(p.bucket, TaskStatusBucket::Fresh);
+        assert_eq!(p.bucket, TaskStatusBucket::Scheduled);
         assert_eq!(p.next_due_date, Some(date(2026, 5, 12)));
     }
 
@@ -2386,10 +2396,10 @@ mod tests {
         assert_eq!(p.bucket, TaskStatusBucket::DueToday);
         assert_eq!(p.next_due_date, Some(date(2026, 3, 8)));
 
-        // 00:05 PDT on Mar 9 -> rolled over to Sun Mar 15
+        // 00:05 PDT on Mar 9 -> rolled over to Sun Mar 15 -> Scheduled
         let after_midnight = dt_tz(Los_Angeles, 2026, 3, 9, 0, 5);
         let p = project_task(&trash, &[], &[], after_midnight, Los_Angeles);
-        assert_eq!(p.bucket, TaskStatusBucket::Fresh);
+        assert_eq!(p.bucket, TaskStatusBucket::Scheduled);
         assert_eq!(p.next_due_date, Some(date(2026, 3, 15)));
 
         // US Fall-Back 2026: Sunday November 1, 2026 (25-hour day in America/New_York).
@@ -2413,10 +2423,10 @@ mod tests {
         assert_eq!(p.bucket, TaskStatusBucket::Overdue);
         assert_eq!(p.next_due_date, Some(date(2026, 11, 1)));
 
-        // 02:01 EST on Nov 2 -> expired -> Nov 8
+        // 02:01 EST on Nov 2 -> expired -> Nov 8 -> Scheduled
         let past_grace = dt_tz(New_York, 2026, 11, 2, 2, 1);
         let p = project_task(&fall_task, &[], &[], past_grace, New_York);
-        assert_eq!(p.bucket, TaskStatusBucket::Fresh);
+        assert_eq!(p.bucket, TaskStatusBucket::Scheduled);
         assert_eq!(p.next_due_date, Some(date(2026, 11, 8)));
     }
 
@@ -2543,10 +2553,15 @@ mod tests {
 
     #[test]
     fn sort_projected_tasks_orders_calmly() {
-        let make = |id: &str, bucket: TaskStatusBucket, dueness: f64, due: Option<NaiveDate>| {
+        let make = |id: &str,
+                    bucket: TaskStatusBucket,
+                    dueness: Option<f64>,
+                    due: Option<NaiveDate>,
+                    created_at: DateTime<Utc>| {
             let mut task = make_task(Schedule::Once { due });
             task.id = id.to_string();
             task.title = format!("Task {id}");
+            task.created_at = created_at;
             TaskWithProjection {
                 task,
                 projection: TaskProjection {
@@ -2564,50 +2579,86 @@ mod tests {
             }
         };
 
+        let base_t = dt_utc(2026, 1, 1, 12, 0);
         let mut list = vec![
-            make("done", TaskStatusBucket::Completed, 0.0, None),
-            make("paused", TaskStatusBucket::Paused, 0.0, None),
+            make("done", TaskStatusBucket::Completed, None, None, base_t),
+            make("paused", TaskStatusBucket::Paused, None, None, base_t),
             make(
                 "away",
                 TaskStatusBucket::PausedAway,
-                0.4,
+                None,
                 Some(date(2026, 5, 20)),
+                base_t,
+            ),
+            make(
+                "dormant",
+                TaskStatusBucket::DormantSeason,
+                None,
+                Some(date(2026, 6, 1)),
+                base_t,
             ),
             make(
                 "snoozed",
                 TaskStatusBucket::Snoozed,
-                0.0,
+                None,
                 Some(date(2026, 5, 12)),
+                base_t,
             ),
             make(
                 "fresh",
                 TaskStatusBucket::Fresh,
-                0.2,
+                Some(0.2),
                 Some(date(2026, 5, 18)),
+                base_t,
+            ),
+            make(
+                "scheduled",
+                TaskStatusBucket::Scheduled,
+                Some(0.0),
+                Some(date(2026, 5, 25)),
+                base_t,
+            ),
+            make(
+                "anytime-newer",
+                TaskStatusBucket::Anytime,
+                None,
+                None,
+                dt_utc(2026, 2, 1, 12, 0),
+            ),
+            make(
+                "anytime-older",
+                TaskStatusBucket::Anytime,
+                None,
+                None,
+                dt_utc(2026, 1, 15, 12, 0),
             ),
             make(
                 "upcoming",
                 TaskStatusBucket::Upcoming,
-                0.8,
+                Some(0.8),
                 Some(date(2026, 5, 11)),
+                base_t,
             ),
             make(
                 "today",
                 TaskStatusBucket::DueToday,
-                1.0,
+                Some(1.0),
                 Some(date(2026, 5, 10)),
+                base_t,
             ),
             make(
                 "overdue-low",
                 TaskStatusBucket::Overdue,
-                1.2,
+                Some(1.2),
                 Some(date(2026, 5, 9)),
+                base_t,
             ),
             make(
                 "overdue-high",
                 TaskStatusBucket::Overdue,
-                2.5,
+                Some(2.5),
                 Some(date(2026, 5, 8)),
+                base_t,
             ),
         ];
         sort_projected_tasks(&mut list);
@@ -2619,8 +2670,12 @@ mod tests {
                 "overdue-low",
                 "today",
                 "upcoming",
+                "anytime-older",
+                "anytime-newer",
+                "scheduled",
                 "fresh",
                 "snoozed",
+                "dormant",
                 "away",
                 "paused",
                 "done"
@@ -2706,7 +2761,7 @@ mod tests {
         let p = project_task(&task, &[ev], &away, dt_utc(2026, 6, 10, 9, 0), UTC);
         assert_eq!(p.bucket, TaskStatusBucket::DueToday);
         assert_eq!(p.next_due_date, Some(date(2026, 6, 10)));
-        assert!((p.dueness - 1.0).abs() < 1e-9);
+        assert!((p.dueness.unwrap() - 1.0).abs() < 1e-9);
     }
 
     #[test]
@@ -2722,8 +2777,89 @@ mod tests {
         // Completed Wednesday morning at 08:00 (within grace window, untargeted)
         let ev = make_event(TaskEventKind::Completed, dt_utc(2026, 5, 6, 8, 0), None);
         let p = project_task(&trash, &[ev], &[], dt_utc(2026, 5, 6, 9, 0), UTC);
-        assert_eq!(p.bucket, TaskStatusBucket::Fresh);
+        assert_eq!(p.bucket, TaskStatusBucket::Scheduled);
+        assert!(p.dueness.is_some());
         assert_eq!(p.next_due_date, Some(date(2026, 5, 12)));
+    }
+
+    #[test]
+    fn anytime_scheduled_fresh_buckets_and_terse_reasons() {
+        // 1. Undated Once -> Anytime, dueness None, empty reason
+        let mut undated = make_task(Schedule::Once { due: None });
+        let p = project_task(&undated, &[], &[], dt_utc(2026, 4, 1, 10, 0), UTC);
+        assert_eq!(p.bucket, TaskStatusBucket::Anytime);
+        assert_eq!(p.dueness, None);
+        assert_eq!(p.reason, "");
+
+        // 2. Snoozing an undated task -> Snoozed (dueness None), after expiry -> Anytime (dueness None)
+        undated.snoozed_until = Some(dt_utc(2026, 4, 5, 9, 0));
+        let p = project_task(&undated, &[], &[], dt_utc(2026, 4, 2, 10, 0), UTC);
+        assert_eq!(p.bucket, TaskStatusBucket::Snoozed);
+        assert_eq!(p.dueness, None);
+        assert_eq!(p.reason, "Snoozed until Apr 5");
+
+        let p = project_task(&undated, &[], &[], dt_utc(2026, 4, 5, 10, 0), UTC);
+        assert_eq!(p.bucket, TaskStatusBucket::Anytime);
+        assert_eq!(p.dueness, None);
+        assert_eq!(p.reason, "");
+
+        // 3. Dated Once 14d out -> Scheduled with Some(dueness)
+        let dated_far = make_task(Schedule::Once {
+            due: Some(date(2026, 4, 15)),
+        });
+        let p = project_task(&dated_far, &[], &[], dt_utc(2026, 4, 1, 10, 0), UTC);
+        assert_eq!(p.bucket, TaskStatusBucket::Scheduled);
+        assert_eq!(p.dueness, Some(0.0));
+        assert_eq!(p.reason, "in 14d");
+
+        // 4. Calendar future slot beyond lead window -> Scheduled with Some(dueness)
+        let cal_future = make_task(Schedule::Calendar {
+            pattern: CalendarPattern::MonthlyDay {
+                every_n_months: 1,
+                day: DayOfMonth::Day { day: 20 },
+                anchor_date: Some(date(2026, 4, 20)),
+            },
+            miss_policy: MissPolicy::Accumulate,
+        });
+        let p = project_task(&cal_future, &[], &[], dt_utc(2026, 4, 1, 10, 0), UTC);
+        assert_eq!(p.bucket, TaskStatusBucket::Scheduled);
+        assert_eq!(p.dueness, Some(0.0));
+        assert_eq!(p.reason, "in 19d");
+
+        // 5. Calendar accumulate multi-owed terse reason ("2 owed · 4d late")
+        let cal_multi = make_task(Schedule::Calendar {
+            pattern: CalendarPattern::Daily {
+                every_n_days: 2,
+                anchor_date: Some(date(2026, 4, 1)),
+            },
+            miss_policy: MissPolicy::Accumulate,
+        });
+        let p = project_task(&cal_multi, &[], &[], dt_utc(2026, 4, 5, 10, 0), UTC);
+        assert_eq!(p.bucket, TaskStatusBucket::Overdue);
+        assert_eq!(p.open_occurrence_count, 3);
+        assert_eq!(p.reason, "3 owed · 4d late");
+
+        let ev_one = make_event(
+            TaskEventKind::Completed,
+            dt_utc(2026, 4, 5, 9, 0),
+            Some(date(2026, 4, 5)),
+        );
+        let p = project_task(&cal_multi, &[ev_one], &[], dt_utc(2026, 4, 5, 10, 0), UTC);
+        assert_eq!(p.open_occurrence_count, 2);
+        assert_eq!(p.reason, "2 owed · 4d late");
+
+        // 6. AfterCompletion recent -> Fresh with Some(dueness)
+        let ac = make_task(Schedule::AfterCompletion {
+            interval: CalendarDuration {
+                count: 14,
+                unit: DurationUnit::Days,
+            },
+        });
+        let done = make_event(TaskEventKind::Completed, dt_utc(2026, 4, 1, 9, 0), None);
+        let p = project_task(&ac, &[done], &[], dt_utc(2026, 4, 3, 10, 0), UTC);
+        assert_eq!(p.bucket, TaskStatusBucket::Fresh);
+        assert!(p.dueness.is_some());
+        assert_eq!(p.reason, "in 12d");
     }
 
     #[test]
