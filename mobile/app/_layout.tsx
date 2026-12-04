@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { SignInScreen } from "../src/components/SignInScreen";
@@ -10,6 +10,11 @@ import { UndoToastProvider } from "../src/components/UndoToast";
 import { AuthProvider, useAuth } from "../src/lib/auth";
 import { useWidgetSummary } from "../src/lib/queries";
 import { useHorologiaTheme } from "../src/lib/theme";
+import { ExpressiveLoader } from "../src/ui/ExpressiveLoader";
+
+export const unstable_settings = {
+  initialRouteName: "(tabs)",
+};
 
 function AuthenticatedShell() {
   const palette = useHorologiaTheme();
@@ -21,7 +26,7 @@ function AuthenticatedShell() {
   if (hydrating) {
     return (
       <View style={[styles.splash, { backgroundColor: palette.canvas }]}>
-        <ActivityIndicator size="large" color={palette.accent} />
+        <ExpressiveLoader size="large" />
       </View>
     );
   }
@@ -33,32 +38,47 @@ function AuthenticatedShell() {
   return (
     <Stack
       screenOptions={{
-        headerStyle: { backgroundColor: palette.canvas },
-        headerTintColor: palette.ink,
-        headerTitleStyle: { fontWeight: "600", fontSize: 16 },
-        headerShadowVisible: false,
+        headerTintColor: palette.accent,
+        headerStyle:
+          Platform.OS === "ios"
+            ? undefined
+            : { backgroundColor: palette.canvas },
+        headerShadowVisible: Platform.OS === "ios",
         contentStyle: { backgroundColor: palette.canvas },
       }}
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen
         name="task/[id]"
-        options={{ title: "Task", headerBackTitle: "Back" }}
+        options={{
+          title: "Task",
+          headerLargeTitle: false,
+        }}
       />
       <Stack.Screen
         name="task/new"
         options={{
-          title: "New Task",
+          title: "New task",
+          presentation: Platform.OS === "ios" ? "formSheet" : "modal",
+          sheetAllowedDetents: [0.7, 1],
+          sheetGrabberVisible: true,
+        }}
+      />
+      <Stack.Screen
+        name="settings"
+        options={{
+          title: "Settings",
           presentation: "modal",
         }}
       />
       <Stack.Screen
-        name="area/[id]"
-        options={{ title: "Area", headerBackTitle: "Areas" }}
-      />
-      <Stack.Screen
-        name="settings"
-        options={{ title: "Settings", headerBackTitle: "Back" }}
+        name="settings-away"
+        options={{
+          title: "Add away period",
+          presentation: Platform.OS === "ios" ? "formSheet" : "modal",
+          sheetAllowedDetents: [0.55, 0.85],
+          sheetGrabberVisible: true,
+        }}
       />
       <Stack.Screen name="auth/callback" options={{ headerShown: false }} />
     </Stack>

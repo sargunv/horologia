@@ -41,15 +41,21 @@
               "name": "HorologiaDueWidget",
               "displayName": "Horologia Due",
               "description": "Calm snapshot of overdue and due-today household tasks.",
-              "supportedFamilies": [
-                "systemSmall",
-                "systemMedium",
-                "systemLarge"
-              ],
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall",
+                  "systemMedium",
+                  "systemLarge",
+                  "accessoryRectangular",
+                  "accessoryInline"
+                ],
+                "initialLayout": "./src/lib/widget.ios.tsx"
+              },
               "android": {
                 "targetCellWidth": 4,
                 "targetCellHeight": 2,
-                "resizeMode": "both"
+                "resizeMode": "both",
+                "initialLayout": "./src/lib/widget.android.tsx"
               }
             }
           ]

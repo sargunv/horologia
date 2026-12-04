@@ -1,28 +1,33 @@
+import { Host, Switch } from "@expo/ui";
 import { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
-import type { Schedule, SchedulePreviewResponse, Weekday } from "../lib/api";
+import type { Schedule, SchedulePreviewResponse } from "../lib/api";
+import { todayLocalDateString } from "../lib/dates";
 import { usePreviewSchedule } from "../lib/queries";
 import { useHorologiaTheme } from "../lib/theme";
+import { ExpressiveLoader } from "../ui/ExpressiveLoader";
+import { NativeDateField } from "../ui/NativeDateField";
+import { NativeStepper } from "../ui/NativeStepper";
+import { SegmentedFilter } from "../ui/SegmentedFilter";
+import { WeekdayRow } from "../ui/WeekdayRow";
 
 type Mode = "once" | "after_completion" | "weekly" | "monthly";
+type IntervalUnit = "days" | "weeks" | "months" | "years";
 
-const WEEKDAY_OPTS: ReadonlyArray<{ key: Weekday; label: string }> = [
-  { key: "mon", label: "M" },
-  { key: "tue", label: "T" },
-  { key: "wed", label: "W" },
-  { key: "thu", label: "T" },
-  { key: "fri", label: "F" },
-  { key: "sat", label: "S" },
-  { key: "sun", label: "S" },
-];
+const MODE_OPTIONS = [
+  { value: "once", label: "Once" },
+  { value: "after_completion", label: "After done" },
+  { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" },
+] as const;
+
+const UNIT_OPTIONS = [
+  { value: "days", label: "Days" },
+  { value: "weeks", label: "Weeks" },
+  { value: "months", label: "Months" },
+  { value: "years", label: "Years" },
+] as const;
 
 function inferMode(schedule: Schedule): Mode {
   if (schedule.kind === "once") return "once";
@@ -42,6 +47,7 @@ export function ScheduleBuilder({
   const previewMutation = usePreviewSchedule();
   const [preview, setPreview] = useState<SchedulePreviewResponse | null>(null);
   const mode = inferMode(value);
+  const serialized = JSON.stringify(value);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -55,10 +61,10 @@ export function ScheduleBuilder({
           onSuccess: (res) => setPreview(res),
         },
       );
-    }, 250);
+    }, 220);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(value)]);
+  }, [serialized]);
 
   const setMode = (nextMode: Mode) => {
     if (nextMode === "once") {
@@ -95,250 +101,137 @@ export function ScheduleBuilder({
 
   return (
     <View style={styles.wrap}>
-      <View
-        style={[
-          styles.segmented,
-          { backgroundColor: palette.subtle, borderColor: palette.border },
-        ]}
-      >
-        {(
-          [
-            ["once", "Once"],
-            ["after_completion", "After done"],
-            ["weekly", "Weekly"],
-            ["monthly", "Monthly"],
-          ] as const
-        ).map(([key, label]) => {
-          const active = mode === key;
-          return (
-            <Pressable
-              key={key}
-              onPress={() => setMode(key)}
-              style={[
-                styles.segBtn,
-                active && { backgroundColor: palette.surface },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.segLabel,
-                  {
-                    color: active ? palette.ink : palette.inkMuted,
-                    fontWeight: active ? "600" : "500",
-                  },
-                ]}
-              >
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <SegmentedFilter<Mode>
+        options={MODE_OPTIONS}
+        value={mode}
+        onChange={setMode}
+      />
 
       {value.kind === "once" && (
-        <View style={styles.row}>
-          <Text style={[styles.inlineLabel, { color: palette.inkMuted }]}>
-            Due date (YYYY-MM-DD, optional):
-          </Text>
-          <TextInput
-            value={value.due ?? ""}
-            onChangeText={(txt) =>
-              onChange({
-                kind: "once",
-                due: txt.trim().length === 10 ? txt.trim() : null,
-              })
-            }
-            placeholder="Anytime"
-            placeholderTextColor={palette.inkFaint}
-            style={[
-              styles.smallInput,
-              {
-                borderColor: palette.borderStrong,
-                backgroundColor: palette.canvas,
-                color: palette.ink,
-              },
-            ]}
-          />
+        <View style={styles.section}>
+          <Host
+            matchContents={{ vertical: true }}
+            colorScheme={palette.scheme}
+            seedColor={palette.accent}
+          >
+            <Switch
+              label="Set a due date"
+              value={value.due !== null}
+              onValueChange={(hasDue) =>
+                onChange({
+                  kind: "once",
+                  due: hasDue ? todayLocalDateString() : null,
+                })
+              }
+            />
+          </Host>
+          {value.due != null && (
+            <NativeDateField
+              label="Due date"
+              value={value.due}
+              onChange={(plainDate) =>
+                onChange({ kind: "once", due: plainDate })
+              }
+            />
+          )}
         </View>
       )}
 
       {value.kind === "after_completion" && (
-        <View style={styles.row}>
-          <Text style={[styles.inlineLabel, { color: palette.inkMuted }]}>
-            Every
-          </Text>
-          <TextInput
-            keyboardType="number-pad"
-            value={String(value.interval.count)}
-            onChangeText={(txt) => {
-              const n = Math.max(
-                1,
-                Math.min(365, Number.parseInt(txt, 10) || 1),
-              );
+        <View style={styles.section}>
+          <NativeStepper
+            label={`Every ${value.interval.count} ${
+              value.interval.count === 1
+                ? value.interval.unit.slice(0, -1)
+                : value.interval.unit
+            }`}
+            value={value.interval.count}
+            min={1}
+            max={365}
+            onChange={(count) =>
               onChange({
                 kind: "after_completion",
-                interval: { ...value.interval, count: n },
-              });
-            }}
-            style={[
-              styles.numInput,
-              {
-                borderColor: palette.borderStrong,
-                backgroundColor: palette.canvas,
-                color: palette.ink,
-              },
-            ]}
+                interval: { ...value.interval, count },
+              })
+            }
           />
-          {(["days", "weeks", "months"] as const).map((unit) => {
-            const active = value.interval.unit === unit;
-            return (
-              <Pressable
-                key={unit}
-                onPress={() =>
-                  onChange({
-                    kind: "after_completion",
-                    interval: { ...value.interval, unit },
-                  })
-                }
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor: active ? palette.accent : palette.subtle,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: active ? palette.accentInk : palette.inkMuted,
-                    fontSize: 12.5,
-                    fontWeight: "600",
-                  }}
-                >
-                  {unit}
-                </Text>
-              </Pressable>
-            );
-          })}
+          <SegmentedFilter<IntervalUnit>
+            options={UNIT_OPTIONS}
+            value={value.interval.unit}
+            onChange={(unit) =>
+              onChange({
+                kind: "after_completion",
+                interval: { ...value.interval, unit },
+              })
+            }
+          />
         </View>
       )}
 
       {value.kind === "calendar" && value.pattern.kind === "weekly" && (
-        <View style={styles.weekdaysRow}>
-          {WEEKDAY_OPTS.map(({ key, label }) => {
-            const selected =
-              value.pattern.kind === "weekly" &&
-              value.pattern.weekdays.includes(key);
-            return (
-              <Pressable
-                key={key}
-                onPress={() => {
-                  if (value.pattern.kind !== "weekly") return;
-                  const exists = value.pattern.weekdays.includes(key);
-                  const next = exists
-                    ? value.pattern.weekdays.filter((d) => d !== key)
-                    : [...value.pattern.weekdays, key];
-                  onChange({
-                    ...value,
-                    pattern: {
-                      ...value.pattern,
-                      weekdays: next.length > 0 ? next : [key],
-                    },
-                  });
-                }}
-                style={[
-                  styles.dayPill,
-                  {
-                    backgroundColor: selected ? palette.accent : palette.subtle,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: selected ? palette.accentInk : palette.inkMuted,
-                    fontSize: 12.5,
-                    fontWeight: "600",
-                  }}
-                >
-                  {label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
-
-      {value.kind === "calendar" && value.pattern.kind === "monthly_day" && (
-        <View style={styles.row}>
-          <Text style={[styles.inlineLabel, { color: palette.inkMuted }]}>
-            Day of month:
-          </Text>
-          <TextInput
-            keyboardType="number-pad"
-            value={
-              value.pattern.day.kind === "day"
-                ? String(value.pattern.day.day)
-                : "1"
-            }
-            onChangeText={(txt) => {
-              if (value.pattern.kind !== "monthly_day") return;
-              const d = Math.max(
-                1,
-                Math.min(31, Number.parseInt(txt, 10) || 1),
-              );
+        <View style={styles.section}>
+          <WeekdayRow
+            selected={value.pattern.weekdays}
+            onChange={(weekdays) => {
+              if (value.pattern.kind !== "weekly") return;
               onChange({
                 ...value,
-                pattern: {
-                  ...value.pattern,
-                  day: { kind: "day", day: d },
-                },
+                pattern: { ...value.pattern, weekdays },
               });
             }}
-            style={[
-              styles.numInput,
-              {
-                borderColor: palette.borderStrong,
-                backgroundColor: palette.canvas,
-                color: palette.ink,
-              },
-            ]}
+          />
+          <NativeStepper
+            label={
+              value.pattern.everyNWeeks === 1
+                ? "Every week"
+                : `Every ${value.pattern.everyNWeeks} weeks`
+            }
+            value={value.pattern.everyNWeeks}
+            min={1}
+            max={12}
+            onChange={(everyNWeeks) => {
+              if (value.pattern.kind !== "weekly") return;
+              onChange({
+                ...value,
+                pattern: { ...value.pattern, everyNWeeks },
+              });
+            }}
           />
         </View>
       )}
 
-      {/* Live Rust-backed schedule preview */}
-      <View
-        style={[
-          styles.previewBox,
-          { backgroundColor: palette.subtle, borderColor: palette.border },
-        ]}
-      >
+      {value.kind === "calendar" && value.pattern.kind === "monthly_day" && (
+        <View style={styles.section}>
+          <NativeStepper
+            label={`Day ${
+              value.pattern.day.kind === "day" ? value.pattern.day.day : 1
+            } of month`}
+            value={value.pattern.day.kind === "day" ? value.pattern.day.day : 1}
+            min={1}
+            max={31}
+            onChange={(day) => {
+              if (value.pattern.kind !== "monthly_day") return;
+              onChange({
+                ...value,
+                pattern: { ...value.pattern, day: { kind: "day", day } },
+              });
+            }}
+          />
+        </View>
+      )}
+
+      {/* Calm tonal Rust-backed schedule preview footer */}
+      <View style={[styles.previewBox, { backgroundColor: palette.rail }]}>
         <View style={styles.previewHeader}>
           <Text style={[styles.previewTitle, { color: palette.ink }]}>
             {preview?.summary ?? "Schedule preview"}
           </Text>
-          {previewMutation.isPending && (
-            <ActivityIndicator size="small" color={palette.inkFaint} />
-          )}
+          {previewMutation.isPending && <ExpressiveLoader size="small" />}
         </View>
         {preview && preview.upcoming.length > 0 && (
-          <View style={styles.occList}>
-            {preview.upcoming.map((occ) => (
-              <View
-                key={occ.date}
-                style={[
-                  styles.occChip,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor: palette.border,
-                  },
-                ]}
-              >
-                <Text style={[styles.occText, { color: palette.inkMuted }]}>
-                  {occ.label}
-                </Text>
-              </View>
-            ))}
-          </View>
+          <Text style={[styles.previewDates, { color: palette.inkMuted }]}>
+            Next: {preview.upcoming.map((occ) => occ.label).join(", ")}
+          </Text>
         )}
       </View>
     </View>
@@ -347,72 +240,16 @@ export function ScheduleBuilder({
 
 const styles = StyleSheet.create({
   wrap: {
+    gap: 14,
+  },
+  section: {
     gap: 12,
   },
-  segmented: {
-    flexDirection: "row",
-    borderRadius: 10,
-    borderWidth: 1,
-    padding: 3,
-    gap: 3,
-  },
-  segBtn: {
-    flex: 1,
-    alignItems: "center",
-    paddingVertical: 7,
-    borderRadius: 7,
-  },
-  segLabel: {
-    fontSize: 12.5,
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  inlineLabel: {
-    fontSize: 13.5,
-  },
-  numInput: {
-    width: 56,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    fontSize: 14,
-    textAlign: "center",
-  },
-  smallInput: {
-    minWidth: 120,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    fontSize: 14,
-  },
-  chip: {
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  weekdaysRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 6,
-  },
-  dayPill: {
-    flex: 1,
-    height: 36,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   previewBox: {
-    borderRadius: 10,
-    borderWidth: 1,
-    padding: 12,
-    gap: 8,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 4,
   },
   previewHeader: {
     flexDirection: "row",
@@ -421,22 +258,12 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   previewTitle: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: "600",
     flex: 1,
   },
-  occList: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-  occChip: {
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  occText: {
-    fontSize: 12,
+  previewDates: {
+    fontSize: 13,
+    lineHeight: 18,
   },
 });

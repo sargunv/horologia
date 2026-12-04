@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useHorologiaTheme } from "../lib/theme";
@@ -64,42 +64,53 @@ export function UndoToastProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ showToast }), [showToast]);
 
+  // Material 3 Snackbar uses inverseSurface/inverseOnSurface; iOS uses a floating capsule.
+  const isAndroid = Platform.OS === "android";
+  const isError = toast?.tone === "error";
+  const bg = isError
+    ? palette.terracottaSoft
+    : isAndroid
+      ? palette.scheme === "dark"
+        ? "#ebe5da"
+        : "#2b2723"
+      : palette.surface;
+  const fg = isError
+    ? palette.terracotta
+    : isAndroid
+      ? palette.scheme === "dark"
+        ? "#171513"
+        : "#faf8f4"
+      : palette.ink;
+  const undoColor = isAndroid
+    ? palette.scheme === "dark"
+      ? "#2d5a47"
+      : "#95d3b4"
+    : palette.accent;
+
+  const bottomOffset = Math.max(insets.bottom, 12) + (isAndroid ? 84 : 68);
+
   return (
     <UndoToastContext.Provider value={value}>
       {children}
       {toast && (
         <View
           pointerEvents="box-none"
-          style={[
-            styles.container,
-            { bottom: Math.max(insets.bottom, 16) + 64 },
-          ]}
+          style={[styles.container, { bottom: bottomOffset }]}
         >
           <View
             style={[
               styles.card,
+              isAndroid ? styles.snackbar : styles.capsule,
               {
-                backgroundColor:
-                  toast.tone === "error"
-                    ? palette.terracottaSoft
-                    : palette.surface,
+                backgroundColor: bg,
                 borderColor:
-                  toast.tone === "error"
-                    ? palette.terracotta
-                    : palette.borderStrong,
+                  !isAndroid && !isError ? palette.border : "transparent",
+                borderWidth:
+                  !isAndroid && !isError ? StyleSheet.hairlineWidth : 0,
               },
             ]}
           >
-            <Text
-              numberOfLines={2}
-              style={[
-                styles.title,
-                {
-                  color:
-                    toast.tone === "error" ? palette.terracotta : palette.ink,
-                },
-              ]}
-            >
+            <Text numberOfLines={2} style={[styles.title, { color: fg }]}>
               {toast.title}
             </Text>
             {toast.onUndo && (
@@ -109,12 +120,10 @@ export function UndoToastProvider({ children }: { children: ReactNode }) {
                   dismiss();
                   fn?.();
                 }}
-                style={[
-                  styles.undoBtn,
-                  { backgroundColor: palette.accentSoft },
-                ]}
+                hitSlop={8}
+                style={styles.undoBtn}
               >
-                <Text style={[styles.undoText, { color: palette.accent }]}>
+                <Text style={[styles.undoText, { color: undoColor }]}>
                   Undo
                 </Text>
               </Pressable>
@@ -146,28 +155,31 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
     shadowColor: "#000",
-    shadowOpacity: 0.14,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
     elevation: 6,
+  },
+  capsule: {
+    borderRadius: 999,
+  },
+  snackbar: {
+    borderRadius: 12,
   },
   title: {
     flex: 1,
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "500",
   },
   undoBtn: {
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
   undoText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "600",
   },
 });

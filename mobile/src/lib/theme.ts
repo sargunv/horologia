@@ -1,28 +1,30 @@
 import { useColorScheme } from "react-native";
 
+export type HexColor = `#${string}`;
+
 export interface HorologiaPalette {
   scheme: "light" | "dark";
-  canvas: string;
-  rail: string;
-  surface: string;
-  subtle: string;
-  hover: string;
-  border: string;
-  borderStrong: string;
-  ink: string;
-  inkMuted: string;
-  inkFaint: string;
-  accent: string;
-  accentSoft: string;
-  accentInk: string;
-  sage: string;
-  sageSoft: string;
-  ochre: string;
-  ochreSoft: string;
-  terracotta: string;
-  terracottaSoft: string;
-  stone: string;
-  stoneSoft: string;
+  canvas: HexColor;
+  rail: HexColor;
+  surface: HexColor;
+  subtle: HexColor;
+  hover: HexColor;
+  border: HexColor;
+  borderStrong: HexColor;
+  ink: HexColor;
+  inkMuted: HexColor;
+  inkFaint: HexColor;
+  accent: HexColor;
+  accentSoft: HexColor;
+  accentInk: HexColor;
+  sage: HexColor;
+  sageSoft: HexColor;
+  ochre: HexColor;
+  ochreSoft: HexColor;
+  terracotta: HexColor;
+  terracottaSoft: HexColor;
+  stone: HexColor;
+  stoneSoft: HexColor;
 }
 
 const LIGHT: HorologiaPalette = {
@@ -78,4 +80,24 @@ const DARK: HorologiaPalette = {
 export function useHorologiaTheme(): HorologiaPalette {
   const scheme = useColorScheme();
   return scheme === "dark" ? DARK : LIGHT;
+}
+
+/**
+ * Warm-linen Material 3 surface overrides so Jetpack Compose screens seeded from
+ * Horologia Pine stay on warm paper rather than drifting to cool system grey.
+ */
+export function composeColorOverrides(palette: HorologiaPalette) {
+  return {
+    background: palette.canvas,
+    surface: palette.canvas,
+    surfaceContainerLowest: palette.surface,
+    surfaceContainerLow: palette.rail,
+    surfaceContainer: palette.subtle,
+    surfaceContainerHigh: palette.hover,
+    onBackground: palette.ink,
+    onSurface: palette.ink,
+    onSurfaceVariant: palette.inkMuted,
+    outline: palette.borderStrong,
+    outlineVariant: palette.border,
+  };
 }

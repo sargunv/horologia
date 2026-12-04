@@ -1,9 +1,8 @@
-import { Button, Host, Switch } from "@expo/ui";
+import { Host, Switch } from "@expo/ui";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
-  Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,6 +15,7 @@ import { useUndoToast } from "../../src/components/UndoToast";
 import { getErrorMessage, type Schedule } from "../../src/lib/api";
 import {
   formatRelativeTime,
+  humanizeEvent,
   nextWeekMorningIso,
   tomorrowMorningIso,
 } from "../../src/lib/dates";
@@ -31,6 +31,12 @@ import {
   useUsers,
 } from "../../src/lib/queries";
 import { useHorologiaTheme } from "../../src/lib/theme";
+import { ExpressiveLoader } from "../../src/ui/ExpressiveLoader";
+import { MATERIAL_ICONS } from "../../src/ui/icons";
+import { NativeChoiceField } from "../../src/ui/NativeChoiceField";
+import { TaskDetailToolbar } from "../../src/ui/TaskDetailToolbar";
+
+const NO_AREA_VALUE = "__none__";
 
 export default function TaskDetailScreen() {
   const palette = useHorologiaTheme();
@@ -81,11 +87,30 @@ export default function TaskDetailScreen() {
     return m;
   }, [usersQuery.data]);
 
+  const areaOptions = useMemo(
+    () => [
+      { value: NO_AREA_VALUE, label: "No area" },
+      ...(areasQuery.data ?? []).map((a) => ({ value: a.id, label: a.name })),
+    ],
+    [areasQuery.data],
+  );
+
+  const isDirty = useMemo(() => {
+    if (!item) return false;
+    return (
+      title.trim() !== item.title ||
+      notes !== item.notes ||
+      areaId !== item.areaId ||
+      paused !== item.paused ||
+      JSON.stringify(schedule) !== JSON.stringify(item.schedule)
+    );
+  }, [item, title, notes, areaId, paused, schedule]);
+
   if (tasksQuery.isLoading || !item) {
     return (
       <View style={[styles.center, { backgroundColor: palette.canvas }]}>
         {tasksQuery.isLoading ? (
-          <ActivityIndicator color={palette.accent} />
+          <ExpressiveLoader size="large" />
         ) : (
           <Text style={{ color: palette.inkMuted }}>Task not found.</Text>
         )}
@@ -96,7 +121,7 @@ export default function TaskDetailScreen() {
   const handleSave = () => {
     const cleanTitle = title.trim();
     if (!cleanTitle) {
-      showToast({ title: "Title cannot be empty.", tone: "error" });
+      showToast({ title: "Enter a task title.", tone: "error" });
       return;
     }
     updateTask.mutate(
@@ -111,12 +136,9 @@ export default function TaskDetailScreen() {
         },
       },
       {
-        onSuccess: () => {
-          showToast({ title: "Saved task" });
-        },
-        onError: (err) => {
-          showToast({ title: getErrorMessage(err), tone: "error" });
-        },
+        onSuccess: () => showToast({ title: "Saved changes" }),
+        onError: (err) =>
+          showToast({ title: getErrorMessage(err), tone: "error" }),
       },
     );
   };
@@ -167,346 +189,236 @@ export default function TaskDetailScreen() {
     );
   };
 
+  const statusTone =
+    item.projection.bucket === "overdue"
+      ? palette.terracotta
+      : item.projection.bucket === "due_today"
+        ? palette.ochre
+        : palette.sage;
+
   return (
-    <>
-      <Stack.Screen
-        options={{
-          title: item.title,
-          headerRight: () => (
-            <Pressable
-              onPress={handleSave}
-              disabled={updateTask.isPending}
-              hitSlop={10}
-            >
-              <Text style={[styles.saveHeader, { color: palette.accent }]}>
-                {updateTask.isPending ? "Saving…" : "Save"}
-              </Text>
-            </Pressable>
-          ),
-        }}
-      />
+    <View style={[styles.flex, { backgroundColor: palette.canvas }]}>
+      <Stack.Screen options={{ title: item.title }} />
+      <Stack.Toolbar placement="right">
+        <Stack.Toolbar.Button
+          icon={Platform.OS === "android" ? MATERIAL_ICONS.check : undefined}
+          accessibilityLabel="Save changes"
+          variant={isDirty ? "done" : "plain"}
+          disabled={!isDirty || updateTask.isPending}
+          onPress={handleSave}
+        >
+          {updateTask.isPending ? "Saving…" : "Save"}
+        </Stack.Toolbar.Button>
+      </Stack.Toolbar>
 
       <ScrollView
-        style={{ flex: 1, backgroundColor: palette.canvas }}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Status & Quick Actions */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.statusReason, { color: palette.inkMuted }]}>
+        {/* Status summary */}
+        <View style={[styles.statusPill, { backgroundColor: palette.surface }]}>
+          <View style={[styles.dot, { backgroundColor: statusTone }]} />
+          <Text style={[styles.statusText, { color: statusTone }]}>
             {item.projection.reason}
           </Text>
+        </View>
 
-          <Host
-            colorScheme={palette.scheme}
-            seedColor={palette.accent}
-            matchContents
-          >
-            <Button
-              label={completeTask.isPending ? "Completing…" : "Mark Done"}
-              variant="filled"
-              disabled={completeTask.isPending}
-              onPress={handleComplete}
+        {/* Details */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionHeading, { color: palette.inkMuted }]}>
+            Details
+          </Text>
+          <View style={[styles.group, { backgroundColor: palette.surface }]}>
+            <TextInput
+              value={title}
+              onChangeText={setTitle}
+              placeholder="Task title"
+              placeholderTextColor={palette.inkFaint}
+              style={[styles.titleInput, { color: palette.ink }]}
             />
-          </Host>
-
-          <View style={styles.actionRow}>
-            <Pressable
-              onPress={handleSkip}
-              disabled={skipTask.isPending}
-              style={[
-                styles.secondaryBtn,
-                {
-                  backgroundColor: palette.subtle,
-                  borderColor: palette.border,
-                },
-              ]}
-            >
-              <Text style={[styles.secondaryText, { color: palette.ink }]}>
-                Skip
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => handleSnooze(tomorrowMorningIso(), "tomorrow")}
-              disabled={snoozeTask.isPending}
-              style={[
-                styles.secondaryBtn,
-                {
-                  backgroundColor: palette.subtle,
-                  borderColor: palette.border,
-                },
-              ]}
-            >
-              <Text style={[styles.secondaryText, { color: palette.ink }]}>
-                Tomorrow
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => handleSnooze(nextWeekMorningIso(), "next week")}
-              disabled={snoozeTask.isPending}
-              style={[
-                styles.secondaryBtn,
-                {
-                  backgroundColor: palette.subtle,
-                  borderColor: palette.border,
-                },
-              ]}
-            >
-              <Text style={[styles.secondaryText, { color: palette.ink }]}>
-                +1 week
-              </Text>
-            </Pressable>
+            <View
+              style={[styles.divider, { backgroundColor: palette.border }]}
+            />
+            <NativeChoiceField
+              label="Area"
+              options={areaOptions}
+              value={areaId ?? NO_AREA_VALUE}
+              onChange={(next) =>
+                setAreaId(next === NO_AREA_VALUE ? null : next)
+              }
+            />
+            <View
+              style={[styles.divider, { backgroundColor: palette.border }]}
+            />
+            <TextInput
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Notes, supplies, or instructions"
+              placeholderTextColor={palette.inkFaint}
+              multiline
+              style={[styles.notesInput, { color: palette.ink }]}
+            />
           </View>
         </View>
 
-        {/* Details editor */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.label, { color: palette.inkMuted }]}>Title</Text>
-          <TextInput
-            value={title}
-            onChangeText={setTitle}
-            placeholder="Task title"
-            placeholderTextColor={palette.inkFaint}
-            style={[
-              styles.input,
-              {
-                borderColor: palette.borderStrong,
-                backgroundColor: palette.canvas,
-                color: palette.ink,
-              },
-            ]}
-          />
-
-          <Text style={[styles.label, { color: palette.inkMuted }]}>Area</Text>
-          <View style={styles.chips}>
-            <Pressable
-              onPress={() => setAreaId(null)}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor:
-                    areaId === null ? palette.accent : palette.subtle,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: areaId === null ? palette.accentInk : palette.inkMuted,
-                  fontSize: 13,
-                  fontWeight: "600",
-                }}
-              >
-                None
-              </Text>
-            </Pressable>
-            {(areasQuery.data ?? []).map((a) => {
-              const selected = areaId === a.id;
-              return (
-                <Pressable
-                  key={a.id}
-                  onPress={() => setAreaId(a.id)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: selected
-                        ? palette.accent
-                        : palette.subtle,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: selected ? palette.accentInk : palette.inkMuted,
-                      fontSize: 13,
-                      fontWeight: "600",
-                    }}
-                  >
-                    {a.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <Text style={[styles.label, { color: palette.inkMuted }]}>
+        {/* Schedule */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionHeading, { color: palette.inkMuted }]}>
             Schedule
           </Text>
-          <ScheduleBuilder value={schedule} onChange={setSchedule} />
-
-          <Text style={[styles.label, { color: palette.inkMuted }]}>Notes</Text>
-          <TextInput
-            value={notes}
-            onChangeText={setNotes}
-            placeholder="Optional notes, supplies, or instructions"
-            placeholderTextColor={palette.inkFaint}
-            multiline
-            style={[
-              styles.input,
-              styles.notesInput,
-              {
-                borderColor: palette.borderStrong,
-                backgroundColor: palette.canvas,
-                color: palette.ink,
-              },
-            ]}
-          />
-
-          <View style={styles.switchRow}>
-            <Host
-              colorScheme={palette.scheme}
-              seedColor={palette.accent}
-              matchContents
-            >
-              <Switch label="Paused" value={paused} onValueChange={setPaused} />
-            </Host>
+          <View style={[styles.group, { backgroundColor: palette.surface }]}>
+            <ScheduleBuilder value={schedule} onChange={setSchedule} />
           </View>
+        </View>
+
+        {/* Paused toggle */}
+        <View style={[styles.group, { backgroundColor: palette.surface }]}>
+          <Host
+            matchContents={{ vertical: true }}
+            colorScheme={palette.scheme}
+            seedColor={palette.accent}
+          >
+            <Switch label="Paused" value={paused} onValueChange={setPaused} />
+          </Host>
         </View>
 
         {/* Recent history */}
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.label, { color: palette.inkMuted }]}>
-            Recent history
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionHeading, { color: palette.inkMuted }]}>
+            History
           </Text>
-          {(eventsQuery.data ?? []).length === 0 ? (
-            <Text style={[styles.emptyHist, { color: palette.inkFaint }]}>
-              No events yet.
-            </Text>
-          ) : (
-            (eventsQuery.data ?? []).map((ev) => {
-              const actor = ev.actorUserId
-                ? (userMap.get(ev.actorUserId) ?? "Member")
-                : "System";
-              return (
-                <View
-                  key={ev.id}
-                  style={[styles.histRow, { borderTopColor: palette.border }]}
-                >
-                  <Text
+          <View style={[styles.group, { backgroundColor: palette.surface }]}>
+            {(eventsQuery.data ?? []).length === 0 ? (
+              <Text style={[styles.emptyHist, { color: palette.inkFaint }]}>
+                No activity yet.
+              </Text>
+            ) : (
+              (eventsQuery.data ?? []).map((ev, idx) => {
+                const actor = ev.actorUserId
+                  ? (userMap.get(ev.actorUserId) ?? "Household member")
+                  : "System";
+                return (
+                  <View
+                    key={ev.id}
                     style={[
-                      styles.histText,
-                      {
-                        color: ev.undoneAt ? palette.inkFaint : palette.ink,
-                        textDecorationLine: ev.undoneAt
-                          ? "line-through"
-                          : "none",
+                      styles.histRow,
+                      idx > 0 && {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: palette.border,
+                        paddingTop: 10,
                       },
                     ]}
                   >
-                    {ev.kind} · {actor}
-                  </Text>
-                  <Text style={[styles.histTime, { color: palette.inkFaint }]}>
-                    {formatRelativeTime(ev.occurredAt)}
-                  </Text>
-                </View>
-              );
-            })
-          )}
+                    <Text
+                      style={[
+                        styles.histText,
+                        {
+                          color: ev.undoneAt ? palette.inkFaint : palette.ink,
+                          textDecorationLine: ev.undoneAt
+                            ? "line-through"
+                            : "none",
+                        },
+                      ]}
+                    >
+                      {humanizeEvent(ev.kind, actor)}
+                    </Text>
+                    <Text
+                      style={[styles.histTime, { color: palette.inkFaint }]}
+                    >
+                      {formatRelativeTime(ev.occurredAt)}
+                    </Text>
+                  </View>
+                );
+              })
+            )}
+          </View>
         </View>
       </ScrollView>
-    </>
+
+      <TaskDetailToolbar
+        completing={completeTask.isPending}
+        onComplete={handleComplete}
+        onSkip={handleSkip}
+        onSnoozeTomorrow={() => handleSnooze(tomorrowMorningIso(), "tomorrow")}
+        onSnoozeNextWeek={() => handleSnooze(nextWeekMorningIso(), "next week")}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   center: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  saveHeader: {
-    fontSize: 16,
+  scroll: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 112,
+    gap: 18,
+  },
+  statusPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+  },
+  dot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
+  statusText: {
+    fontSize: 15,
     fontWeight: "600",
   },
-  scroll: {
-    padding: 18,
-    paddingBottom: 40,
-    gap: 16,
-  },
-  card: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 16,
-    gap: 12,
-  },
-  statusReason: {
-    fontSize: 14,
-    fontWeight: "500",
-  },
-  actionRow: {
-    flexDirection: "row",
+  sectionBlock: {
     gap: 8,
   },
-  secondaryBtn: {
-    flex: 1,
-    borderRadius: 9,
-    borderWidth: 1,
-    paddingVertical: 9,
-    alignItems: "center",
-  },
-  secondaryText: {
-    fontSize: 13.5,
+  sectionHeading: {
+    fontSize: 14,
     fontWeight: "600",
+    paddingHorizontal: 4,
   },
-  label: {
-    fontSize: 12.5,
+  group: {
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+  },
+  titleInput: {
+    fontSize: 17,
     fontWeight: "600",
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
-    marginTop: 2,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
+    paddingVertical: 2,
   },
   notesInput: {
-    minHeight: 76,
+    minHeight: 68,
+    fontSize: 15,
+    lineHeight: 21,
     textAlignVertical: "top",
   },
-  chips: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 7,
-  },
-  chip: {
-    borderRadius: 9,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-  },
-  switchRow: {
-    paddingTop: 4,
-  },
   emptyHist: {
-    fontSize: 13.5,
+    fontSize: 14,
   },
   histRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 9,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
   },
   histText: {
-    fontSize: 13.5,
+    fontSize: 14,
+    flex: 1,
   },
   histTime: {
-    fontSize: 12.5,
+    fontSize: 13,
   },
 });

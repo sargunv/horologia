@@ -1,6 +1,7 @@
-import { Ionicons } from "@expo/vector-icons";
-import { Tabs } from "expo-router";
+import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import { NativeTabs } from "expo-router/native-tabs";
 import { useMemo } from "react";
+import { Platform } from "react-native";
 
 import { useTasks } from "../../src/lib/queries";
 import { useHorologiaTheme } from "../../src/lib/theme";
@@ -20,79 +21,68 @@ export default function TabsLayout() {
   }, [tasks]);
 
   return (
-    <Tabs
-      screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: palette.accent,
-        tabBarInactiveTintColor: palette.inkFaint,
-        tabBarStyle: {
-          backgroundColor: palette.surface,
-          borderTopColor: palette.border,
-        },
-        tabBarLabelStyle: {
-          fontSize: 11.5,
-          fontWeight: "600",
-        },
-      }}
+    <NativeTabs
+      tintColor={palette.accent}
+      indicatorColor={palette.accentSoft}
+      backgroundColor={Platform.OS === "android" ? palette.rail : undefined}
+      labelVisibilityMode="labeled"
+      minimizeBehavior="onScrollDown"
+      tabBarRespectsIMEInsets
     >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: "Today",
-          tabBarBadge: dueCount > 0 ? dueCount : undefined,
-          tabBarBadgeStyle: {
-            backgroundColor: palette.terracotta,
-            color: "#ffffff",
-            fontSize: 11,
-          },
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons
-              name="sunny-outline"
-              size={size}
-              color={typeof color === "string" ? color : palette.inkMuted}
+      <NativeTabs.Trigger name="(today)">
+        <NativeTabs.Trigger.Label>Today</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: "sun.max", selected: "sun.max.fill" }}
+          src={
+            <NativeTabs.Trigger.VectorIcon
+              family={MaterialIcons}
+              name="today"
             />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="upcoming"
-        options={{
-          title: "Upcoming",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons
-              name="calendar-outline"
-              size={size}
-              color={typeof color === "string" ? color : palette.inkMuted}
+          }
+        />
+        <NativeTabs.Trigger.Badge hidden={dueCount === 0}>
+          {String(dueCount)}
+        </NativeTabs.Trigger.Badge>
+      </NativeTabs.Trigger>
+
+      <NativeTabs.Trigger name="(upcoming)">
+        <NativeTabs.Trigger.Label>Upcoming</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf="calendar"
+          src={
+            <NativeTabs.Trigger.VectorIcon
+              family={MaterialIcons}
+              name="calendar-month"
             />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="areas"
-        options={{
-          title: "Areas",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons
-              name="grid-outline"
-              size={size}
-              color={typeof color === "string" ? color : palette.inkMuted}
+          }
+        />
+      </NativeTabs.Trigger>
+
+      <NativeTabs.Trigger name="(areas)">
+        <NativeTabs.Trigger.Label>Areas</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: "square.grid.2x2", selected: "square.grid.2x2.fill" }}
+          src={
+            <NativeTabs.Trigger.VectorIcon
+              family={MaterialIcons}
+              name="grid-view"
             />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="steward"
-        options={{
-          title: "Steward",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons
-              name="sparkles-outline"
-              size={size}
-              color={typeof color === "string" ? color : palette.inkMuted}
+          }
+        />
+      </NativeTabs.Trigger>
+
+      <NativeTabs.Trigger name="(steward)">
+        <NativeTabs.Trigger.Label>Steward</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf="sparkles"
+          src={
+            <NativeTabs.Trigger.VectorIcon
+              family={MaterialIcons}
+              name="auto-awesome"
             />
-          ),
-        }}
-      />
-    </Tabs>
+          }
+        />
+      </NativeTabs.Trigger>
+    </NativeTabs>
   );
 }

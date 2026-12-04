@@ -1,8 +1,7 @@
-import { Button, Host } from "@expo/ui";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
-  Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,6 +14,10 @@ import { useUndoToast } from "../../src/components/UndoToast";
 import { getErrorMessage, type Schedule } from "../../src/lib/api";
 import { useAreas, useCreateTask } from "../../src/lib/queries";
 import { useHorologiaTheme } from "../../src/lib/theme";
+import { MATERIAL_ICONS } from "../../src/ui/icons";
+import { NativeChoiceField } from "../../src/ui/NativeChoiceField";
+
+const NO_AREA_VALUE = "__none__";
 
 export default function NewTaskScreen() {
   const palette = useHorologiaTheme();
@@ -32,6 +35,14 @@ export default function NewTaskScreen() {
     kind: "after_completion",
     interval: { count: 7, unit: "days" },
   });
+
+  const areaOptions = useMemo(
+    () => [
+      { value: NO_AREA_VALUE, label: "No area" },
+      ...(areasQuery.data ?? []).map((a) => ({ value: a.id, label: a.name })),
+    ],
+    [areasQuery.data],
+  );
 
   const handleCreate = () => {
     const cleanTitle = title.trim();
@@ -61,134 +72,78 @@ export default function NewTaskScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: "New Task",
-          headerLeft: () => (
-            <Pressable onPress={() => router.back()} hitSlop={10}>
-              <Text style={[styles.headerBtn, { color: palette.inkMuted }]}>
-                Cancel
-              </Text>
-            </Pressable>
-          ),
-        }}
-      />
+      <Stack.Screen options={{ title: "New task" }} />
+      <Stack.Toolbar placement="left">
+        <Stack.Toolbar.Button
+          icon={Platform.OS === "android" ? MATERIAL_ICONS.close : undefined}
+          accessibilityLabel="Cancel"
+          onPress={() => router.back()}
+        >
+          Cancel
+        </Stack.Toolbar.Button>
+      </Stack.Toolbar>
+      <Stack.Toolbar placement="right">
+        <Stack.Toolbar.Button
+          icon={Platform.OS === "android" ? MATERIAL_ICONS.check : undefined}
+          accessibilityLabel="Add task"
+          variant="done"
+          disabled={!title.trim() || createTask.isPending}
+          onPress={handleCreate}
+        >
+          {createTask.isPending ? "Adding…" : "Add"}
+        </Stack.Toolbar.Button>
+      </Stack.Toolbar>
 
       <ScrollView
         style={{ flex: 1, backgroundColor: palette.canvas }}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
       >
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: palette.surface, borderColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.label, { color: palette.inkMuted }]}>Title</Text>
-          <TextInput
-            value={title}
-            onChangeText={setTitle}
-            placeholder="e.g., Water patio herbs"
-            placeholderTextColor={palette.inkFaint}
-            autoFocus
-            style={[
-              styles.input,
-              {
-                borderColor: palette.borderStrong,
-                backgroundColor: palette.canvas,
-                color: palette.ink,
-              },
-            ]}
-          />
-
-          <Text style={[styles.label, { color: palette.inkMuted }]}>Area</Text>
-          <View style={styles.chips}>
-            <Pressable
-              onPress={() => setAreaId(null)}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor:
-                    areaId === null ? palette.accent : palette.subtle,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: areaId === null ? palette.accentInk : palette.inkMuted,
-                  fontSize: 13,
-                  fontWeight: "600",
-                }}
-              >
-                None
-              </Text>
-            </Pressable>
-            {(areasQuery.data ?? []).map((a) => {
-              const selected = areaId === a.id;
-              return (
-                <Pressable
-                  key={a.id}
-                  onPress={() => setAreaId(a.id)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: selected
-                        ? palette.accent
-                        : palette.subtle,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: selected ? palette.accentInk : palette.inkMuted,
-                      fontSize: 13,
-                      fontWeight: "600",
-                    }}
-                  >
-                    {a.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionHeading, { color: palette.inkMuted }]}>
+            Details
+          </Text>
+          <View style={[styles.group, { backgroundColor: palette.surface }]}>
+            <TextInput
+              value={title}
+              onChangeText={setTitle}
+              placeholder="e.g., Water patio herbs"
+              placeholderTextColor={palette.inkFaint}
+              autoFocus
+              style={[styles.titleInput, { color: palette.ink }]}
+            />
+            <View
+              style={[styles.divider, { backgroundColor: palette.border }]}
+            />
+            <NativeChoiceField
+              label="Area"
+              options={areaOptions}
+              value={areaId ?? NO_AREA_VALUE}
+              onChange={(next) =>
+                setAreaId(next === NO_AREA_VALUE ? null : next)
+              }
+            />
+            <View
+              style={[styles.divider, { backgroundColor: palette.border }]}
+            />
+            <TextInput
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Optional notes"
+              placeholderTextColor={palette.inkFaint}
+              multiline
+              style={[styles.notesInput, { color: palette.ink }]}
+            />
           </View>
+        </View>
 
-          <Text style={[styles.label, { color: palette.inkMuted }]}>
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionHeading, { color: palette.inkMuted }]}>
             Schedule
           </Text>
-          <ScheduleBuilder value={schedule} onChange={setSchedule} />
-
-          <Text style={[styles.label, { color: palette.inkMuted }]}>Notes</Text>
-          <TextInput
-            value={notes}
-            onChangeText={setNotes}
-            placeholder="Optional notes"
-            placeholderTextColor={palette.inkFaint}
-            multiline
-            style={[
-              styles.input,
-              styles.notesInput,
-              {
-                borderColor: palette.borderStrong,
-                backgroundColor: palette.canvas,
-                color: palette.ink,
-              },
-            ]}
-          />
-
-          <View style={styles.submitWrap}>
-            <Host
-              colorScheme={palette.scheme}
-              seedColor={palette.accent}
-              matchContents
-            >
-              <Button
-                label={createTask.isPending ? "Creating…" : "Create Task"}
-                variant="filled"
-                disabled={createTask.isPending}
-                onPress={handleCreate}
-              />
-            </Host>
+          <View style={[styles.group, { backgroundColor: palette.surface }]}>
+            <ScheduleBuilder value={schedule} onChange={setSchedule} />
           </View>
         </View>
       </ScrollView>
@@ -197,48 +152,38 @@ export default function NewTaskScreen() {
 }
 
 const styles = StyleSheet.create({
-  headerBtn: {
-    fontSize: 15.5,
-  },
   scroll: {
-    padding: 18,
+    paddingHorizontal: 16,
+    paddingTop: 12,
     paddingBottom: 40,
+    gap: 18,
   },
-  card: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 16,
+  sectionBlock: {
+    gap: 8,
+  },
+  sectionHeading: {
+    fontSize: 14,
+    fontWeight: "600",
+    paddingHorizontal: 4,
+  },
+  group: {
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     gap: 12,
   },
-  label: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
-    marginTop: 2,
+  divider: {
+    height: StyleSheet.hairlineWidth,
   },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
+  titleInput: {
+    fontSize: 17,
+    fontWeight: "600",
+    paddingVertical: 2,
   },
   notesInput: {
-    minHeight: 72,
+    minHeight: 64,
+    fontSize: 15,
+    lineHeight: 21,
     textAlignVertical: "top",
-  },
-  chips: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 7,
-  },
-  chip: {
-    borderRadius: 9,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-  },
-  submitWrap: {
-    marginTop: 6,
   },
 });
