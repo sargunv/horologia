@@ -24,11 +24,34 @@ ROOT = Path(__file__).resolve().parent.parent
 MOBILE = ROOT / "mobile"
 
 
+REDACTED_FLAGS = {
+    "-authenticationKeyPath",
+    "-authenticationKeyID",
+    "-authenticationKeyIssuerID",
+}
+
+
+def format_cmd_for_log(cmd: list[str]) -> str:
+    out: list[str] = []
+    redact_next = False
+    for part in cmd:
+        if redact_next:
+            out.append("<redacted>")
+            redact_next = False
+        elif part in REDACTED_FLAGS:
+            out.append(part)
+            redact_next = True
+        elif part.startswith("DEVELOPMENT_TEAM="):
+            out.append("DEVELOPMENT_TEAM=<redacted>")
+        else:
+            out.append(part)
+    return " ".join(out)
+
+
 def run(
     cmd: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None
 ) -> None:
-    printable = " ".join(cmd)
-    print(f"+ {printable}", flush=True)
+    print(f"+ {format_cmd_for_log(cmd)}", flush=True)
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
 
 
