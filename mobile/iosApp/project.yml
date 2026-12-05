@@ -11,6 +11,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     TARGETED_DEVICE_FAMILY: "1,2"
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
 
 targets:
   Horologia:
@@ -19,6 +20,8 @@ targets:
     sources:
       - path: Horologia
       - path: ComposeSwiftUI
+        optional: true
+      - path: ComposeSwiftUIIntegrations
         optional: true
     dependencies:
       - target: HorologiaWidgets
@@ -32,14 +35,27 @@ targets:
       path: Horologia/Info.plist
       properties:
         CFBundleDisplayName: Horologia
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         CFBundleURLTypes:
           - CFBundleURLName: dev.sargunv.horologia
             CFBundleURLSchemes:
               - horologia
     settings:
       base:
+        # ComposeSwiftUI 1.0.0's generated Swift renderer targets Swift 5 language mode.
+        SWIFT_VERSION: "5.0"
         PRODUCT_BUNDLE_IDENTIFIER: dev.sargunv.horologia
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         FRAMEWORK_SEARCH_PATHS:
@@ -71,6 +87,8 @@ targets:
       path: HorologiaWidgets/Info.plist
       properties:
         CFBundleDisplayName: Horologia Due
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

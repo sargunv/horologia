@@ -182,6 +182,10 @@ def main() -> None:
     run(["./gradlew", ":shared:syncComposeSwiftUIRenderer"], cwd=MOBILE)
     if shutil.which("xcodegen"):
         run(["xcodegen", "generate"], cwd=IOS_APP)
+    elif not (IOS_APP / "Horologia.xcodeproj").exists():
+        raise SystemExit(
+            "Horologia.xcodeproj is missing and xcodegen was not found; run `mise install` first"
+        )
 
     with tempfile.TemporaryDirectory(
         prefix="horologia-ios-secrets."
@@ -215,7 +219,7 @@ def main() -> None:
             issuer_id,
         ]
 
-        redact = (key_id, issuer_id, str(key_file))
+        redact = (team_id, key_id, issuer_id, str(key_file))
 
         run(
             [

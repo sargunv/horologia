@@ -11,8 +11,11 @@
 /mobile/iosApp/DerivedData
 /mobile/iosApp/ComposeSwiftUI
 /mobile/iosApp/ComposeSwiftUIIntegrations
-/mobile/iosApp/*.xcodeproj/xcuserdata
-/mobile/iosApp/*.xcodeproj/project.xcworkspace/xcuserdata
+/mobile/iosApp/Horologia.xcodeproj
+/mobile/iosApp/Horologia/Info.plist
+/mobile/iosApp/Horologia/Horologia.entitlements
+/mobile/iosApp/HorologiaWidgets/Info.plist
+/mobile/iosApp/HorologiaWidgets/HorologiaWidgets.entitlements
 /api/gen
 /packages/api-client/src/gen
 *.db

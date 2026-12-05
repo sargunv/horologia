@@ -106,12 +106,12 @@ private fun IosToastBanner(toast: ToastMessage, onDismiss: () -> Unit) {
   HStack(
     spacing = 12.0,
     modifier =
-      Modifier.padding(horizontal = 16.0, vertical = 12.0)
+      Modifier.padding(EdgeInsets(top = 12.0, leading = 16.0, bottom = 12.0, trailing = 16.0))
         .background(
           if (toast.tone == ToastTone.ERROR) Color.red.opacity(0.92) else Color.black.opacity(0.86),
         )
         .cornerRadius(14.0)
-        .padding(horizontal = 16.0, vertical = 12.0),
+        .padding(EdgeInsets(top = 12.0, leading = 16.0, bottom = 12.0, trailing = 16.0)),
   ) {
     Text(
       toast.title,
@@ -138,13 +138,13 @@ private fun SignInIosView(appViewModel: AppViewModel) {
 
   NavigationStack {
     Form(modifier = Modifier.navigationTitle("Horologia")) {
-      Section(header = { Text("Server") }) {
+      Section("Server") {
         TextField(
           "Server URL",
           text = auth.serverUrl,
           prompt = "https://horologia.example.com",
           onTextChange = appViewModel::updateServerUrlInput,
-          modifier = Modifier.keyboardType(KeyboardType.URL).textContentType(TextContentType.URL),
+          modifier = Modifier.keyboardType(KeyboardType.Url).textContentType(TextContentType.Url),
         )
       }
 
@@ -237,7 +237,7 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
 
   TabView(
     selection = activeTab,
-    onSelectionChange = { activeTab = it as IosTab },
+    onSelectionChange = { activeTab = it },
     modifier =
       Modifier.tabBarMinimizeBehavior(TabBarMinimizeBehavior.onScrollDown)
         .sheet(isPresented = showNewTask, onIsPresentedChange = { showNewTask = it }) {
@@ -479,7 +479,7 @@ private fun IosRouteDestination(
 }
 
 @Composable
-private fun <T> TaskListIosView(
+private fun <T : Any> TaskListIosView(
   title: String,
   sections: List<TaskSection>,
   areaMap: Map<String, String>,
@@ -576,7 +576,7 @@ private fun <T> TaskListIosView(
       }
       !hasItems -> {
         Section {
-          VStack(spacing = 8.0, modifier = Modifier.padding(vertical = 24.0)) {
+          VStack(spacing = 8.0, modifier = Modifier.padding(Edge.Set.vertical, 24.0)) {
             Image(
               systemName = emptySymbol,
               modifier = Modifier.font(Font.largeTitle).foregroundStyle(ShapeStyle.secondary),
@@ -592,6 +592,21 @@ private fun <T> TaskListIosView(
       else -> {
         for (section in sections.filter { it.items.isNotEmpty() }) key(section.key) {
           Section(
+            content = {
+              for (item in section.items) key(item.id) {
+                IosTaskRow(
+                  item = item,
+                  section = section,
+                  subtitle = buildTaskSubtitle(item, areaMap, userMap),
+                  isCompleting = completingTaskId == item.id,
+                  onOpen = { onOpenTask(item.id) },
+                  onComplete = { onComplete(item) },
+                  onSkip = { onSkip(item) },
+                  onSnoozeTomorrow = { onSnoozeTomorrow(item) },
+                  onSnoozeNextWeek = { onSnoozeNextWeek(item) },
+                )
+              }
+            },
             header = {
               HStack {
                 Text(
@@ -609,21 +624,7 @@ private fun <T> TaskListIosView(
                 Text(section.items.size.toString())
               }
             },
-          ) {
-            for (item in section.items) key(item.id) {
-              IosTaskRow(
-                item = item,
-                section = section,
-                subtitle = buildTaskSubtitle(item, areaMap, userMap),
-                isCompleting = completingTaskId == item.id,
-                onOpen = { onOpenTask(item.id) },
-                onComplete = { onComplete(item) },
-                onSkip = { onSkip(item) },
-                onSnoozeTomorrow = { onSnoozeTomorrow(item) },
-                onSnoozeNextWeek = { onSnoozeNextWeek(item) },
-              )
-            }
-          }
+          )
         }
       }
     }
@@ -747,7 +748,7 @@ private fun AreasIosListView(
         Spacer()
       }
     } else if (state.areas.isEmpty()) {
-      VStack(spacing = 8.0, modifier = Modifier.padding(vertical = 24.0)) {
+      VStack(spacing = 8.0, modifier = Modifier.padding(Edge.Set.vertical, 24.0)) {
         Text("No areas yet", modifier = Modifier.font(Font.headline))
         Text(
           "Group tasks by room or domain like Kitchen, Patio, or Car.",
@@ -773,7 +774,10 @@ private fun AreasIosListView(
           modifier = Modifier.buttonStyle(PrimitiveButtonStyle.plain),
         ) {
           HStack(spacing = 12.0) {
-            Circle(modifier = Modifier.fill(statusColor).frame(width = 10.0, height = 10.0))
+            ColorView(
+              color = statusColor,
+              modifier = Modifier.frame(width = 10.0, height = 10.0).clipShape(Circle()),
+            )
             VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) {
               Text(area.name, modifier = Modifier.font(Font.headline))
               Text(
@@ -901,7 +905,10 @@ private fun TaskEditorIosForm(
         }
       Section {
         HStack(spacing = 10.0) {
-          Circle(modifier = Modifier.fill(color).frame(width = 9.0, height = 9.0))
+          ColorView(
+            color = color,
+            modifier = Modifier.frame(width = 9.0, height = 9.0).clipShape(Circle()),
+          )
           Text(
             status.label,
             modifier = Modifier.font(Font.subheadline.bold()).foregroundStyle(color),
@@ -910,7 +917,7 @@ private fun TaskEditorIosForm(
       }
     }
 
-    Section(header = { Text("Details") }) {
+    Section("Details") {
       TextField(
         "Title",
         text = state.title,
@@ -940,7 +947,7 @@ private fun TaskEditorIosForm(
       )
     }
 
-    Section(header = { Text("Schedule") }) {
+    Section("Schedule") {
       val mode = state.schedule.inferMode()
       Picker(
         "Mode",
@@ -1069,7 +1076,7 @@ private fun TaskEditorIosForm(
         Toggle("Paused", isOn = state.paused, onIsOnChange = viewModel::setPaused)
       }
 
-      Section(header = { Text("History") }) {
+      Section("History") {
         if (state.historyEvents.isEmpty()) {
           Text(
             if (state.loadingEvents) "Loading history…" else "No activity yet.",
@@ -1135,7 +1142,7 @@ private fun SettingsIosSheet(
             },
           ),
     ) {
-      Section(header = { Text("Account") }) {
+      Section("Account") {
         HStack {
           Text("Signed in")
           Spacer()
@@ -1161,7 +1168,7 @@ private fun SettingsIosSheet(
         }
       }
 
-      Section(header = { Text("Away periods") }) {
+      Section("Away periods") {
         if (state.awayPeriods.isEmpty()) {
           Text("No trips scheduled.", modifier = Modifier.foregroundStyle(ShapeStyle.secondary))
         } else {
@@ -1223,7 +1230,7 @@ private fun AddAwayIosSheet(settingsViewModel: SettingsViewModel, onDismiss: () 
             }
           },
     ) {
-      Section(header = { Text("Trip") }) {
+      Section("Trip") {
         TextField(
           "Label",
           text = form.label,
@@ -1451,7 +1458,11 @@ private fun StewardIosView(
         }
 
         Divider()
-        HStack(spacing = 8.0, modifier = Modifier.padding(horizontal = 12.0, vertical = 8.0)) {
+        HStack(
+          spacing = 8.0,
+          modifier =
+            Modifier.padding(EdgeInsets(top = 8.0, leading = 12.0, bottom = 8.0, trailing = 12.0)),
+        ) {
           TextField(
             "Message Steward…",
             text = state.draft,

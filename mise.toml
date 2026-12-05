@@ -10,6 +10,7 @@ lockfile_mode = "merge"
 "aqua:jdx/jactionlint" = "2.7.0"
 "aqua:koalaman/shellcheck" = "0.11.0"
 "aqua:pnpm/pnpm" = "12.25.1"
+"aqua:yonaskolb/XcodeGen" = { version = "2.46.0", os = ["macos"] }
 "core:java" = "temurin-21.0.13.1+2.0.LTS"
 "core:node" = "26.14.0"
 "core:rust" = { version = "1.100.1", profile = "minimal", components = "rustfmt,clippy" }

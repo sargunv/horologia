@@ -159,6 +159,11 @@ url = "https://github.com/pnpm/pnpm/releases/download/v12.25.1/pnpm-win32-x64.zi
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/810135329"
 provenance = "github-attestations"
 
+[[tools."aqua:yonaskolb/XcodeGen"]]
+version = "2.46.0"
+backend = "aqua:yonaskolb/XcodeGen"
+specifiers = ["2.46.0"]
+
 [[tools."github:jdx/fnox"]]
 version = "1.51.0"
 backend = "github:jdx/fnox"
