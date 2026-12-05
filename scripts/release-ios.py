@@ -49,15 +49,41 @@ def format_cmd_for_log(cmd: list[str]) -> str:
 
 
 def run(
-    cmd: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None
+    cmd: list[str],
+    *,
+    cwd: Path = ROOT,
+    env: dict[str, str] | None = None,
+    redact_values: tuple[str, ...] = (),
 ) -> None:
     redacted = format_cmd_for_log(cmd)
     print(f"+ {redacted}", flush=True)
-    result = subprocess.run(cmd, cwd=cwd, env=env, check=False)
-    if result.returncode != 0:
-        raise SystemExit(
-            f"Command failed (exit {result.returncode}): {redacted}"
-        )
+    if not redact_values:
+        result = subprocess.run(cmd, cwd=cwd, env=env, check=False)
+        if result.returncode != 0:
+            raise SystemExit(
+                f"Command failed (exit {result.returncode}): {redacted}"
+            )
+        return
+
+    with subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    ) as proc:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            for secret in redact_values:
+                if secret:
+                    line = line.replace(secret, "<redacted>")
+            sys.stdout.write(line)
+            sys.stdout.flush()
+        rc = proc.wait()
+    if rc != 0:
+        raise SystemExit(f"Command failed (exit {rc}): {redacted}")
 
 
 def capture(cmd: list[str], *, cwd: Path = ROOT) -> str:
@@ -196,6 +222,8 @@ def main() -> None:
             issuer_id,
         ]
 
+        redact = (key_id, issuer_id, str(key_file))
+
         run(
             [
                 "xcodebuild",
@@ -216,6 +244,7 @@ def main() -> None:
             ],
             cwd=MOBILE / "ios",
             env=build_env,
+            redact_values=redact,
         )
 
         export_options_path = secret_path / "ExportOptions.plist"
@@ -250,6 +279,7 @@ def main() -> None:
             ],
             cwd=MOBILE / "ios",
             env=build_env,
+            redact_values=redact,
         )
 
         if args.dry_run:
