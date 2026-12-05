@@ -132,12 +132,18 @@ class HorologiaApi(
     }
   }
 
-  suspend fun completeTask(taskId: String, note: String? = null): TaskActionResponse = request {
-    client.post("$baseUrl/tasks/$taskId/complete") {
-      contentType(ContentType.Application.Json)
-      setBody(CompleteTaskRequest(note = note))
-    }
+  suspend fun deleteTask(taskId: String) {
+    requestUnit { client.delete("$baseUrl/tasks/$taskId") }
   }
+
+  /** [completedAt] (RFC 3339) backdates the completion; null means now. */
+  suspend fun completeTask(taskId: String, completedAt: String? = null): TaskActionResponse =
+    request {
+      client.post("$baseUrl/tasks/$taskId/complete") {
+        contentType(ContentType.Application.Json)
+        setBody(CompleteTaskRequest(completedAt = completedAt))
+      }
+    }
 
   suspend fun skipTask(taskId: String, note: String? = null): TaskActionResponse = request {
     client.post("$baseUrl/tasks/$taskId/skip") {
@@ -153,6 +159,10 @@ class HorologiaApi(
         setBody(SnoozeTaskRequest(until = until, note = note))
       }
     }
+
+  suspend fun unsnoozeTask(taskId: String): TaskActionResponse = request {
+    client.post("$baseUrl/tasks/$taskId/unsnooze")
+  }
 
   suspend fun undoTaskEvent(taskId: String, eventId: String): TaskWithProjection = request {
     client.post("$baseUrl/tasks/$taskId/undo") {

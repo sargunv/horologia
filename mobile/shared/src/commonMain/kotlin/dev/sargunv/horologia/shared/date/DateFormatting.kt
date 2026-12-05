@@ -134,11 +134,45 @@ object DateFormatting {
     timeZone: TimeZone = TimeZone.currentSystemDefault(),
   ): String = morningIsoOffsetDays(7, clock, timeZone)
 
-  private fun morningIsoOffsetDays(days: Int, clock: Clock, timeZone: TimeZone): String {
-    val targetDate = todayLocalDate(clock, timeZone).plus(days, DateTimeUnit.DAY)
-    val morning = LocalDateTime(targetDate.year, targetDate.month, targetDate.day, 9, 0, 0, 0)
-    return morning.toInstant(timeZone).toString()
+  private fun morningIsoOffsetDays(days: Int, clock: Clock, timeZone: TimeZone): String =
+    morningIsoOn(todayLocalDate(clock, timeZone).plus(days, DateTimeUnit.DAY).toString(), timeZone)
+
+  /** 9:00 local on `YYYY-MM-DD`, as RFC 3339 — when a snooze to that date ends. */
+  fun morningIsoOn(
+    plainDate: String,
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
+  ): String {
+    val date = LocalDate.parse(plainDate)
+    return LocalDateTime(date.year, date.month, date.day, 9, 0, 0, 0).toInstant(timeZone).toString()
   }
+
+  /**
+   * The instant to record for "done on `YYYY-MM-DD`": now for today, else noon that day, which
+   * keeps a backdated completion on the intended local date.
+   */
+  fun completedAtIsoOn(
+    plainDate: String,
+    clock: Clock = Clock.System,
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
+  ): String {
+    if (plainDate == todayLocalDateString(clock, timeZone)) return clock.now().toString()
+    val date = LocalDate.parse(plainDate)
+    return LocalDateTime(date.year, date.month, date.day, 12, 0, 0, 0)
+      .toInstant(timeZone)
+      .toString()
+  }
+
+  /** `"today"`, `"yesterday"`, or `"on Sat, Dec 5"`, to follow a verb. */
+  fun dayPhrase(
+    plainDate: String,
+    clock: Clock = Clock.System,
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
+  ): String =
+    when (plainDate) {
+      todayLocalDateString(clock, timeZone) -> "today"
+      addDaysPlainDate(-1, clock, timeZone) -> "yesterday"
+      else -> "on ${formatPlainDate(plainDate)}"
+    }
 
   fun humanizeEvent(kind: TaskEventKind, actorName: String): String =
     when (kind) {

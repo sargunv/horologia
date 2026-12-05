@@ -12,11 +12,17 @@ import {
   type TaskUpdate,
   type TaskWithProjection,
 } from "./api";
-import { formatPlainDate } from "./dates";
+import {
+  completedAtForPlainDate,
+  formatPlainDate,
+  dayPhrase,
+  todayPlainDate,
+} from "./dates";
 import { useToast } from "./toast";
 
 export interface TaskActions {
-  complete: (task: TaskWithProjection) => Promise<void>;
+  /** Marks done now, or on `doneOn` (a past `YYYY-MM-DD`) when it was done earlier. */
+  complete: (task: TaskWithProjection, doneOn?: string) => Promise<void>;
   reopen: (task: TaskWithProjection) => Promise<void>;
   skip: (task: TaskWithProjection) => Promise<void>;
   snooze: (
@@ -24,7 +30,10 @@ export interface TaskActions {
     untilIso: string,
     label: string,
   ) => Promise<void>;
-  unsnooze: (task: TaskWithProjection) => Promise<void>;
+  /** Snooze with no end date (the task's `paused` flag). */
+  pause: (task: TaskWithProjection) => Promise<void>;
+  /** Ends a snooze or a pause, whichever applies. */
+  resume: (task: TaskWithProjection) => Promise<void>;
   undo: (taskId: string, eventId: string) => Promise<void>;
   update: (
     task: TaskWithProjection,
@@ -124,12 +133,15 @@ export function useTaskActions(): TaskActions {
   );
 
   const complete = useCallback(
-    async (task: TaskWithProjection) => {
+    async (task: TaskWithProjection, doneOn?: string) => {
+      const backdated = doneOn !== undefined && doneOn !== todayPlainDate();
       const result = await run(task.id, "Could not complete task", async () =>
         unwrapData(
           await api.POST("/tasks/{id}/complete", {
             params: { path: { id: task.id } },
-            body: {},
+            body: backdated
+              ? { completedAt: completedAtForPlainDate(doneOn) }
+              : {},
           }),
         ),
       );
@@ -144,7 +156,9 @@ export function useTaskActions(): TaskActions {
         parts.push(`${ruleCount} rule${ruleCount === 1 ? "" : "s"} ran`);
       }
       withUndo(
-        `Done: ${task.title}`,
+        backdated
+          ? `Done ${dayPhrase(doneOn)}: ${task.title}`
+          : `Done: ${task.title}`,
         parts.length > 0 ? parts.join(" · ") : undefined,
         result,
       );
@@ -235,6 +249,63 @@ export function useTaskActions(): TaskActions {
         ),
       );
       if (result) pushToast({ title: `Unsnoozed: ${task.title}` }, 3000);
+    },
+    [pushToast, run],
+  );
+
+  const setPaused = useCallback(
+    async (task: TaskWithProjection, paused: boolean) => {
+      const saved = await run(task.id, "Could not save task", async () =>
+        unwrapData(
+          await api.PATCH("/tasks/{id}", {
+            params: { path: { id: task.id } },
+            body: { paused },
+          }),
+        ),
+      );
+      return saved !== null;
+    },
+    [run],
+  );
+
+  const pause = useCallback(
+    async (task: TaskWithProjection) => {
+      if (!(await setPaused(task, true))) return;
+      pushToast({
+        title: `Paused: ${task.title}`,
+        description: "Snoozed until you resume it",
+        action: {
+          label: "Undo",
+          onClick: async () => {
+            await setPaused(task, false);
+          },
+        },
+      });
+    },
+    [pushToast, setPaused],
+  );
+
+  const resume = useCallback(
+    async (task: TaskWithProjection) => {
+      const ok = await run(task.id, "Could not resume task", async () => {
+        if (task.paused) {
+          unwrapData(
+            await api.PATCH("/tasks/{id}", {
+              params: { path: { id: task.id } },
+              body: { paused: false },
+            }),
+          );
+        }
+        if (task.snoozedUntil && new Date(task.snoozedUntil) > new Date()) {
+          unwrapData(
+            await api.POST("/tasks/{id}/unsnooze", {
+              params: { path: { id: task.id } },
+            }),
+          );
+        }
+        return true;
+      });
+      if (ok) pushToast({ title: `Resumed: ${task.title}` }, 3000);
     },
     [pushToast, run],
   );
@@ -339,6 +410,8 @@ export function useTaskActions(): TaskActions {
       skip,
       snooze,
       unsnooze,
+      pause,
+      resume,
       undo,
       update,
       remove,
@@ -351,6 +424,8 @@ export function useTaskActions(): TaskActions {
       skip,
       snooze,
       unsnooze,
+      pause,
+      resume,
       undo,
       update,
       remove,

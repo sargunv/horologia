@@ -182,12 +182,7 @@ fun AreaDetailScreen(
         emptyDescription = "Add a task to start tracking it here.",
         onRefresh = areasViewModel::refresh,
         onPressTask = { onOpenTask(it.id) },
-        onCompleteTask = areasViewModel::completeTask,
-        onDoTodayTask = areasViewModel::doTodayTask,
-        onRemoveTaskDate = areasViewModel::removeTaskDate,
-        onSkipTask = areasViewModel::skipTask,
-        onSnoozeTomorrow = areasViewModel::snoozeTomorrow,
-        onSnoozeNextWeek = areasViewModel::snoozeNextWeek,
+        onTaskAction = areasViewModel::perform,
       )
     }
   }

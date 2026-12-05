@@ -25,7 +25,11 @@ import {
 } from "../ui/DropdownMenu";
 import { Tooltip } from "../ui/Tooltip";
 import { AreaGlyph } from "./AreaDialog";
-import { SnoozeDateDialog, TaskActionItems } from "./TaskMenus";
+import {
+  DoneDateDialog,
+  SnoozeDateDialog,
+  TaskRowMenuItems,
+} from "./TaskMenus";
 
 const TONE_BG: Record<DuenessTone, string> = {
   sage: "bg-sage",
@@ -102,7 +106,7 @@ function DueText({ task }: { task: TaskWithProjection }) {
 /**
  * A flat 40px (48px on phones) row inside a `divide-y` list. The leading
  * circle completes immediately with an Undo toast; the rest opens the
- * inspector; the ⋯ menu holds skip, snooze, date and pause actions.
+ * inspector; the ⋯ menu holds the other lifecycle actions.
  */
 export function TaskRow({
   task,
@@ -122,6 +126,7 @@ export function TaskRow({
   onOpen: (task: TaskWithProjection) => void;
 }) {
   const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const [doneDateOpen, setDoneDateOpen] = useState(false);
   const pending = actions.isPending(task.id);
   const { bucket, openOccurrenceCount } = task.projection;
   const completed = bucket === "completed";
@@ -246,12 +251,13 @@ export function TaskRow({
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent>
-          <TaskActionItems
+          <TaskRowMenuItems
             task={task}
             actions={actions}
             onPickSnoozeDate={() => setSnoozeOpen(true)}
+            onPickDoneDate={() => setDoneDateOpen(true)}
           />
-          <DropdownMenuSeparator />
+          {!task.archivedAt && <DropdownMenuSeparator />}
           <DropdownMenuItem onSelect={() => onOpen(task)}>
             Open details
           </DropdownMenuItem>
@@ -264,6 +270,14 @@ export function TaskRow({
           actions={actions}
           open={snoozeOpen}
           onOpenChange={setSnoozeOpen}
+        />
+      )}
+      {doneDateOpen && (
+        <DoneDateDialog
+          task={task}
+          actions={actions}
+          open={doneDateOpen}
+          onOpenChange={setDoneDateOpen}
         />
       )}
     </div>

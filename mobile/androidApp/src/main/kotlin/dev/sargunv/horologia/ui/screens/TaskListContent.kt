@@ -30,6 +30,7 @@ import dev.sargunv.horologia.shared.date.DateFormatting
 import dev.sargunv.horologia.shared.model.AwayPeriod
 import dev.sargunv.horologia.shared.model.TaskStatusBucket
 import dev.sargunv.horologia.shared.model.TaskWithProjection
+import dev.sargunv.horologia.shared.viewmodel.TaskAction
 import dev.sargunv.horologia.shared.viewmodel.TaskSection
 import dev.sargunv.horologia.shared.viewmodel.availableActionsFor
 import dev.sargunv.horologia.shared.viewmodel.buildTaskSubtitle
@@ -69,12 +70,7 @@ fun <T> TaskListContent(
   emptyDescription: String,
   onRefresh: () -> Unit,
   onPressTask: (TaskWithProjection) -> Unit,
-  onCompleteTask: (TaskWithProjection) -> Unit,
-  onDoTodayTask: (TaskWithProjection) -> Unit,
-  onRemoveTaskDate: (TaskWithProjection) -> Unit,
-  onSkipTask: (TaskWithProjection) -> Unit,
-  onSnoozeTomorrow: (TaskWithProjection) -> Unit,
-  onSnoozeNextWeek: (TaskWithProjection) -> Unit,
+  onTaskAction: (TaskWithProjection, TaskAction) -> Unit,
 ) {
   val semantics = LocalHorologiaSemanticColors.current
   val hasItems = sections.any { it.items.isNotEmpty() }
@@ -171,12 +167,7 @@ fun <T> TaskListContent(
                 userMap = userMap,
                 completingTaskId = completingTaskId,
                 onPressTask = onPressTask,
-                onCompleteTask = onCompleteTask,
-                onDoTodayTask = onDoTodayTask,
-                onRemoveTaskDate = onRemoveTaskDate,
-                onSkipTask = onSkipTask,
-                onSnoozeTomorrow = onSnoozeTomorrow,
-                onSnoozeNextWeek = onSnoozeNextWeek,
+                onTaskAction = onTaskAction,
               )
             }
           }
@@ -192,12 +183,7 @@ private fun TaskSectionGroup(
   userMap: Map<String, String>,
   completingTaskId: String?,
   onPressTask: (TaskWithProjection) -> Unit,
-  onCompleteTask: (TaskWithProjection) -> Unit,
-  onDoTodayTask: (TaskWithProjection) -> Unit,
-  onRemoveTaskDate: (TaskWithProjection) -> Unit,
-  onSkipTask: (TaskWithProjection) -> Unit,
-  onSnoozeTomorrow: (TaskWithProjection) -> Unit,
-  onSnoozeNextWeek: (TaskWithProjection) -> Unit,
+  onTaskAction: (TaskWithProjection, TaskAction) -> Unit,
 ) {
   Column(
     verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
@@ -218,12 +204,7 @@ private fun TaskSectionGroup(
         subtitle = buildTaskSubtitle(item, areaMap, userMap),
         isCompleting = completingTaskId == item.id,
         onPress = { onPressTask(item) },
-        onComplete = { onCompleteTask(item) },
-        onDoToday = { onDoTodayTask(item) },
-        onRemoveDate = { onRemoveTaskDate(item) },
-        onSkip = { onSkipTask(item) },
-        onSnoozeTomorrow = { onSnoozeTomorrow(item) },
-        onSnoozeNextWeek = { onSnoozeNextWeek(item) },
+        onAction = { action -> onTaskAction(item, action) },
       )
     }
   }
@@ -238,12 +219,7 @@ private fun TaskRowItem(
   subtitle: String?,
   isCompleting: Boolean,
   onPress: () -> Unit,
-  onComplete: () -> Unit,
-  onDoToday: () -> Unit,
-  onRemoveDate: () -> Unit,
-  onSkip: () -> Unit,
-  onSnoozeTomorrow: () -> Unit,
-  onSnoozeNextWeek: () -> Unit,
+  onAction: (TaskAction) -> Unit,
 ) {
   val semantics = LocalHorologiaSemanticColors.current
   val actions = availableActionsFor(item)
@@ -269,7 +245,7 @@ private fun TaskRowItem(
     count = count,
     onClick = onPress,
     leadingContent = {
-      IconButton(onClick = onComplete, enabled = !isCompleting) {
+      IconButton(onClick = { onAction(TaskAction.Complete()) }, enabled = !isCompleting) {
         Icon(
           imageVector =
             if (isCompleting) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
@@ -319,11 +295,7 @@ private fun TaskRowItem(
         HorologiaTaskOverflowMenu(
           taskTitle = item.title,
           actions = actions,
-          onDoToday = onDoToday,
-          onSnoozeTomorrow = onSnoozeTomorrow,
-          onSnoozeNextWeek = onSnoozeNextWeek,
-          onSkip = onSkip,
-          onRemoveDate = onRemoveDate,
+          onAction = onAction,
         )
       }
     },

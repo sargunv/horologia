@@ -11,10 +11,12 @@ import dev.sargunv.horologia.shared.storage.PlatformInfo
 import dev.sargunv.horologia.shared.viewmodel.ScheduleMode
 import dev.sargunv.horologia.shared.viewmodel.ScopeFilter
 import dev.sargunv.horologia.shared.viewmodel.StatusTone
+import dev.sargunv.horologia.shared.viewmodel.TaskAvailableActions
 import dev.sargunv.horologia.shared.viewmodel.TaskEditorViewModel
 import dev.sargunv.horologia.shared.viewmodel.TodayViewModel
 import dev.sargunv.horologia.shared.viewmodel.availableActionsFor
 import dev.sargunv.horologia.shared.viewmodel.buildTaskStatusDisplay
+import dev.sargunv.horologia.shared.viewmodel.inferMode
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
@@ -220,8 +222,60 @@ class SharedCoreTest {
     val completed =
       recurring.copy(projection = recurring.projection.copy(bucket = TaskStatusBucket.COMPLETED))
     val completedActions = availableActionsFor(completed, today = "2026-12-05")
-    assertFalse(completedActions.hasPrimaryActions)
-    assertFalse(completedActions.hasOverflowActions)
+    assertEquals(TaskAvailableActions(), completedActions)
+
+    // A paused (snoozed-until-resumed) or snoozed task offers Resume instead of Snooze.
+    val paused = recurring.copy(paused = true)
+    val pausedActions = availableActionsFor(paused, today = "2026-12-05")
+    assertTrue(pausedActions.canResume)
+    assertFalse(pausedActions.canSnooze)
+    assertTrue(pausedActions.canComplete)
+    val snoozed =
+      recurring.copy(projection = recurring.projection.copy(bucket = TaskStatusBucket.SNOOZED))
+    assertTrue(availableActionsFor(snoozed, today = "2026-12-05").canResume)
+    assertFalse(recurringActions.canResume)
+
+    // Won't do is for one-offs; recurring tasks get Skip and Snooze-until-resumed instead.
+    assertTrue(datedTodayActions.canWontDo)
+    assertFalse(recurringActions.canWontDo)
+  }
+
+  @Test
+  fun scheduleModeMarksUneditablePatternsCustom() {
+    assertEquals(
+      ScheduleMode.MONTHLY,
+      Schedule.Calendar(
+          CalendarPattern.MonthlyDay(1, DayOfMonth.Day(3), null),
+          MissPolicy.Sticky,
+        )
+        .inferMode(),
+    )
+    assertEquals(
+      ScheduleMode.CUSTOM,
+      Schedule.Calendar(CalendarPattern.MonthlyDay(1, DayOfMonth.Last, null), MissPolicy.Sticky)
+        .inferMode(),
+    )
+    assertEquals(
+      ScheduleMode.CUSTOM,
+      Schedule.Calendar(CalendarPattern.Daily(2), MissPolicy.Sticky).inferMode(),
+    )
+    assertFalse(ScheduleMode.CUSTOM in ScheduleMode.pickable)
+  }
+
+  @Test
+  fun backdatedCompletionLandsAtNoonOnThatDay() {
+    val clock =
+      object : kotlin.time.Clock {
+        override fun now() = kotlin.time.Instant.parse("2026-12-05T18:30:00Z")
+      }
+    val tz = kotlinx.datetime.TimeZone.of("America/Los_Angeles")
+    assertEquals(
+      "2026-12-04T20:00:00Z",
+      DateFormatting.completedAtIsoOn("2026-12-04", clock, tz),
+    )
+    assertEquals("2026-12-05T18:30:00Z", DateFormatting.completedAtIsoOn("2026-12-05", clock, tz))
+    assertEquals("yesterday", DateFormatting.dayPhrase("2026-12-04", clock, tz))
+    assertEquals("on Wed, Dec 2", DateFormatting.dayPhrase("2026-12-02", clock, tz))
   }
 
   @Test

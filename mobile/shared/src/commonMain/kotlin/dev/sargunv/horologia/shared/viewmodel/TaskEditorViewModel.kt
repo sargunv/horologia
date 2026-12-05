@@ -20,6 +20,16 @@ enum class ScheduleMode(val label: String) {
   AFTER_COMPLETION("After done"),
   WEEKLY("Weekly"),
   MONTHLY("Monthly"),
+
+  /**
+   * A schedule the mobile editor can't edit (daily, nth weekday, last day of month, yearly). It is
+   * shown read-only and kept as-is unless the person picks one of [pickable] to replace it.
+   */
+  CUSTOM("Custom");
+
+  companion object {
+    val pickable: List<ScheduleMode> = listOf(ONCE, AFTER_COMPLETION, WEEKLY, MONTHLY)
+  }
 }
 
 fun Schedule.inferMode(): ScheduleMode =
@@ -27,10 +37,11 @@ fun Schedule.inferMode(): ScheduleMode =
     is Schedule.Once -> ScheduleMode.ONCE
     is Schedule.AfterCompletion -> ScheduleMode.AFTER_COMPLETION
     is Schedule.Calendar ->
-      when (pattern) {
-        is CalendarPattern.MonthlyDay,
-        is CalendarPattern.MonthlyWeekday -> ScheduleMode.MONTHLY
-        else -> ScheduleMode.WEEKLY
+      when (val p = pattern) {
+        is CalendarPattern.Weekly -> ScheduleMode.WEEKLY
+        is CalendarPattern.MonthlyDay ->
+          if (p.day is DayOfMonth.Day) ScheduleMode.MONTHLY else ScheduleMode.CUSTOM
+        else -> ScheduleMode.CUSTOM
       }
   }
 
@@ -48,7 +59,6 @@ data class TaskEditorUiState(
   val title: String = "",
   val notes: String = "",
   val areaId: String? = null,
-  val paused: Boolean = false,
   val schedule: Schedule =
     Schedule.AfterCompletion(CalendarDuration(count = 7, unit = DurationUnit.DAYS)),
   val statusDisplay: TaskStatusDisplay? = null,
@@ -107,7 +117,6 @@ class TaskEditorViewModel(
             title = existing.title,
             notes = existing.notes,
             areaId = existing.areaId,
-            paused = existing.paused,
             schedule = existing.schedule,
             statusDisplay = buildTaskStatusDisplay(existing),
             availableActions = availableActionsFor(existing),
@@ -123,22 +132,39 @@ class TaskEditorViewModel(
       }
     }
 
-    // Keep areas/users synchronized if repository refreshes in the background.
+    // Follow server-side changes (actions, background refreshes). Edited fields are only
+    // overwritten while the form has no unsaved changes.
     viewModelScope.launch {
       repository.data.collect { latest ->
-        _uiState.update { cur ->
-          val updatedTask =
-            cur.taskId?.let { id -> latest.tasks.find { it.id == id } } ?: originalTask
-          if (updatedTask != null && originalTask == null) {
-            originalTask = updatedTask
+        val previous = originalTask
+        val updatedTask =
+          _uiState.value.taskId?.let { id -> latest.tasks.find { it.id == id } } ?: previous
+        if (updatedTask != null) originalTask = updatedTask
+        // A server-side schedule change (e.g. Do today) needs a fresh preview.
+        val resyncedSchedule =
+          updatedTask?.schedule?.takeIf {
+            previous != null && !_uiState.value.isDirty && it != previous.schedule
           }
-          cur.copy(
+        _uiState.update { cur ->
+          val synced =
+            if (updatedTask != null && !cur.isDirty) {
+              cur.copy(
+                title = updatedTask.title,
+                notes = updatedTask.notes,
+                areaId = updatedTask.areaId,
+                schedule = updatedTask.schedule,
+              )
+            } else {
+              cur
+            }
+          synced.copy(
             areas = latest.areas.sortedBy { it.sortOrder },
             userMap = latest.users.associate { it.id to it.displayName },
             statusDisplay = updatedTask?.let(::buildTaskStatusDisplay) ?: cur.statusDisplay,
             availableActions = updatedTask?.let(::availableActionsFor) ?: cur.availableActions,
           )
         }
+        resyncedSchedule?.let { requestPreview(it, immediate = true) }
       }
     }
   }
@@ -166,8 +192,6 @@ class TaskEditorViewModel(
 
   fun setAreaId(value: String?) = updateEditable { it.copy(areaId = value) }
 
-  fun setPaused(value: Boolean) = updateEditable { it.copy(paused = value) }
-
   fun setScheduleMode(mode: ScheduleMode) {
     val next: Schedule =
       when (mode) {
@@ -194,6 +218,7 @@ class TaskEditorViewModel(
               ),
             missPolicy = MissPolicy.Sticky,
           )
+        ScheduleMode.CUSTOM -> return
       }
     setSchedule(next)
   }
@@ -256,7 +281,6 @@ class TaskEditorViewModel(
           next.title.trim() != orig.title ||
             next.notes != orig.notes ||
             next.areaId != orig.areaId ||
-            next.paused != orig.paused ||
             next.schedule != orig.schedule
         }
       next.copy(isDirty = dirty)
@@ -343,7 +367,6 @@ class TaskEditorViewModel(
                   title = cleanTitle,
                   notes = state.notes,
                   areaId = state.areaId,
-                  paused = state.paused,
                   schedule = state.schedule,
                 ),
             )
@@ -353,7 +376,6 @@ class TaskEditorViewModel(
               title = updated.title,
               notes = updated.notes,
               areaId = updated.areaId,
-              paused = updated.paused,
               schedule = updated.schedule,
               statusDisplay = buildTaskStatusDisplay(updated),
               availableActions = availableActionsFor(updated),
@@ -371,146 +393,17 @@ class TaskEditorViewModel(
     }
   }
 
-  fun complete(onDone: () -> Unit) {
-    val id = _uiState.value.taskId ?: return
-    val taskTitle = originalTask?.title ?: _uiState.value.title
+  private val performer = TaskActionPerformer(repository, viewModelScope)
+
+  /** Runs [action] on this task; [onSuccess] runs only if it succeeded. */
+  fun perform(action: TaskAction, onSuccess: () -> Unit = {}) {
+    val task = originalTask ?: return
     viewModelScope.launch {
       _uiState.update { it.copy(isActing = true) }
       try {
-        val res = repository.completeTask(id)
-        repository.showToast(
-          title = "Completed \"$taskTitle\"",
-          actionLabel = "Undo",
-          onAction = { undo(id, res.event.id) },
-        )
-        onDone()
-      } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
+        if (performer.perform(task, action)) onSuccess()
       } finally {
         _uiState.update { it.copy(isActing = false) }
-      }
-    }
-  }
-
-  fun skip(onDone: () -> Unit) {
-    val id = _uiState.value.taskId ?: return
-    val taskTitle = originalTask?.title ?: _uiState.value.title
-    viewModelScope.launch {
-      _uiState.update { it.copy(isActing = true) }
-      try {
-        val res = repository.skipTask(id)
-        repository.showToast(
-          title = "Skipped \"$taskTitle\"",
-          actionLabel = "Undo",
-          onAction = { undo(id, res.event.id) },
-        )
-        onDone()
-      } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
-      } finally {
-        _uiState.update { it.copy(isActing = false) }
-      }
-    }
-  }
-
-  fun snoozeTomorrow(onDone: () -> Unit) =
-    snooze(DateFormatting.tomorrowMorningIso(), "tomorrow", onDone)
-
-  fun snoozeNextWeek(onDone: () -> Unit) =
-    snooze(DateFormatting.nextWeekMorningIso(), "next week", onDone)
-
-  private fun snooze(until: String, label: String, onDone: () -> Unit) {
-    val id = _uiState.value.taskId ?: return
-    viewModelScope.launch {
-      _uiState.update { it.copy(isActing = true) }
-      try {
-        repository.snoozeTask(id, until)
-        repository.showToast("Snoozed until $label")
-        onDone()
-      } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
-      } finally {
-        _uiState.update { it.copy(isActing = false) }
-      }
-    }
-  }
-
-  fun doToday(onDone: () -> Unit = {}) {
-    updateOnceSchedule(
-      nextDue = DateFormatting.todayLocalDateString(),
-      toastTitle = "Moved to today",
-      onDone = onDone,
-    )
-  }
-
-  fun removeDueDate(onDone: () -> Unit = {}) {
-    updateOnceSchedule(
-      nextDue = null,
-      toastTitle = "Moved to Anytime",
-      onDone = onDone,
-    )
-  }
-
-  private fun updateOnceSchedule(nextDue: String?, toastTitle: String, onDone: () -> Unit) {
-    val id = _uiState.value.taskId ?: return
-    val previousSchedule = originalTask?.schedule
-    val nextSchedule = Schedule.Once(due = nextDue)
-    viewModelScope.launch {
-      _uiState.update { it.copy(isActing = true) }
-      try {
-        val updated = repository.updateTask(id, TaskUpdate(schedule = nextSchedule))
-        originalTask = updated
-        _uiState.update {
-          it.copy(
-            schedule = updated.schedule,
-            statusDisplay = buildTaskStatusDisplay(updated),
-            availableActions = availableActionsFor(updated),
-            isDirty =
-              it.title.trim() != updated.title ||
-                it.notes != updated.notes ||
-                it.areaId != updated.areaId ||
-                it.paused != updated.paused,
-          )
-        }
-        requestPreview(updated.schedule, immediate = true)
-        repository.showToast(
-          title = toastTitle,
-          actionLabel = if (previousSchedule != null) "Undo" else null,
-          onAction =
-            previousSchedule?.let { prev ->
-              {
-                viewModelScope.launch {
-                  runCatching { repository.updateTask(id, TaskUpdate(schedule = prev)) }
-                    .onSuccess { restored ->
-                      originalTask = restored
-                      _uiState.update { cur ->
-                        cur.copy(
-                          schedule = restored.schedule,
-                          statusDisplay = buildTaskStatusDisplay(restored),
-                          availableActions = availableActionsFor(restored),
-                        )
-                      }
-                      requestPreview(restored.schedule, immediate = true)
-                    }
-                }
-              }
-            },
-        )
-        onDone()
-      } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
-      } finally {
-        _uiState.update { it.copy(isActing = false) }
-      }
-    }
-  }
-
-  private fun undo(taskId: String, eventId: String) {
-    viewModelScope.launch {
-      try {
-        repository.undoTaskEvent(taskId, eventId)
-      } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
       }
     }
   }

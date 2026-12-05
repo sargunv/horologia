@@ -1,50 +1,7 @@
 package dev.sargunv.horologia.shared.viewmodel
 
-import dev.sargunv.horologia.shared.date.DateFormatting
-import dev.sargunv.horologia.shared.model.Schedule
 import dev.sargunv.horologia.shared.model.TaskStatusBucket
 import dev.sargunv.horologia.shared.model.TaskWithProjection
-
-/**
- * Contextual actions valid for a task's schedule archetype and current state.
- *
- * Shared across Android and iOS so UI never offers nonsensical actions (like Skip or Snooze on an
- * undated Anytime one-off task).
- */
-data class TaskAvailableActions(
-  val canComplete: Boolean = false,
-  val canDoToday: Boolean = false,
-  val canRemoveDate: Boolean = false,
-  val canSnooze: Boolean = false,
-  val canSkip: Boolean = false,
-) {
-  val hasPrimaryActions: Boolean
-    get() = canComplete || canDoToday || canSnooze || canSkip
-
-  val hasOverflowActions: Boolean
-    get() = canDoToday || canSnooze || canSkip || canRemoveDate
-}
-
-fun availableActionsFor(
-  item: TaskWithProjection,
-  today: String = DateFormatting.todayLocalDateString(),
-): TaskAvailableActions {
-  val isArchived = item.archivedAt != null
-  val isCompleted = item.projection.bucket == TaskStatusBucket.COMPLETED
-  if (isArchived || isCompleted) {
-    return TaskAvailableActions()
-  }
-  val onceSchedule = item.schedule as? Schedule.Once
-  val isOnce = onceSchedule != null
-  val onceDue = onceSchedule?.due
-  return TaskAvailableActions(
-    canComplete = true,
-    canDoToday = isOnce && onceDue != today,
-    canRemoveDate = isOnce && onceDue != null,
-    canSnooze = !isOnce || onceDue != null,
-    canSkip = !isOnce,
-  )
-}
 
 enum class SectionTone {
   OVERDUE,

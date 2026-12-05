@@ -6,10 +6,10 @@ import {
   FastForward,
   MoreHorizontal,
   Pencil,
+  Play,
   Repeat,
   RotateCcw,
   CalendarDays,
-  Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -39,14 +39,21 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
 import { Segmented } from "../ui/Segmented";
 import { Select } from "../ui/Select";
 import { ScheduleEditor, describeSchedule } from "./ScheduleEditor";
-import { SnoozeDateDialog, SnoozeItems, TaskActionItems } from "./TaskMenus";
+import {
+  DeleteTaskItem,
+  DoneDateDialog,
+  DoneEarlierItems,
+  SnoozeDateDialog,
+  SnoozeItems,
+  TaskManageItems,
+  taskActionState,
+} from "./TaskMenus";
 
 function bucketTone(task: TaskWithProjection): BadgeTone {
   switch (task.projection.bucket) {
@@ -163,13 +170,14 @@ function InspectorBody({
     (u) => !u.disabled || assignedIds.has(u.id),
   );
   const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const [doneDateOpen, setDoneDateOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(editSchedule);
   const [savingSchedule, setSavingSchedule] = useState(false);
-  const archived = task.archivedAt !== null;
-  const completed = task.projection.bucket === "completed";
+  const state = taskActionState(task);
+  const { archived, completed } = state;
   const recurring = task.schedule.kind !== "once";
-  const today = todayPlainDate();
+  const hasManageItems = state.canRemoveDate || state.canWontDo;
 
   useEffect(() => {
     if (editSchedule) setScheduleOpen(true);
@@ -192,25 +200,9 @@ function InspectorBody({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            {!archived && !completed && (
+            {hasManageItems && (
               <>
-                <TaskActionItems
-                  task={task}
-                  actions={actions}
-                  includeSnooze={false}
-                  onPickSnoozeDate={() => setSnoozeOpen(true)}
-                />
-                <DropdownMenuSeparator />
-              </>
-            )}
-            {!archived && completed && (
-              <>
-                <DropdownMenuItem onSelect={() => void actions.reopen(task)}>
-                  <span className="flex items-center gap-2">
-                    <RotateCcw className="h-3.5 w-3.5 text-ink-faint" />
-                    Mark not done
-                  </span>
-                </DropdownMenuItem>
+                <TaskManageItems task={task} actions={actions} />
                 <DropdownMenuSeparator />
               </>
             )}
@@ -225,20 +217,15 @@ function InspectorBody({
                     )
                   }
                 >
-                  Restore
+                  <span className="flex items-center gap-2">
+                    <RotateCcw className="h-3.5 w-3.5 text-ink-faint" />
+                    Restore
+                  </span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>
             )}
-            <DropdownMenuItem
-              tone="danger"
-              onSelect={() => setConfirmDelete(true)}
-            >
-              <span className="flex items-center gap-2">
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete task
-              </span>
-            </DropdownMenuItem>
+            <DeleteTaskItem onSelect={() => setConfirmDelete(true)} />
           </DropdownMenuContent>
         </DropdownMenu>
         <Button
@@ -270,64 +257,99 @@ function InspectorBody({
             </div>
           )}
 
-          {!archived && !completed && (
+          {state.active && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={actions.isPending(task.id)}
-                onClick={() => void actions.complete(task)}
-              >
-                <Check className="h-3.5 w-3.5" />
-                Done
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="secondary" size="sm">
-                    <Clock className="h-3.5 w-3.5" />
-                    Snooze
-                    <ChevronDown className="h-3 w-3 text-ink-faint" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  <DropdownMenuLabel>Snooze until</DropdownMenuLabel>
-                  <SnoozeItems
-                    task={task}
-                    actions={actions}
-                    onPickDate={() => setSnoozeOpen(true)}
-                  />
-                </DropdownMenuContent>
-              </DropdownMenu>
-              {recurring ? (
+              <div className="inline-flex">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="rounded-r-none"
+                  disabled={actions.isPending(task.id)}
+                  onClick={() => void actions.complete(task)}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  Done
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      aria-label="Done earlier"
+                      disabled={actions.isPending(task.id)}
+                      className="rounded-l-none border-l-accent-ink/25 px-1.5"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DoneEarlierItems
+                      task={task}
+                      actions={actions}
+                      onPickDate={() => setDoneDateOpen(true)}
+                    />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+              {state.canSnooze && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="secondary" size="sm">
+                      <Clock className="h-3.5 w-3.5" />
+                      Snooze
+                      <ChevronDown className="h-3 w-3 text-ink-faint" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <SnoozeItems
+                      task={task}
+                      actions={actions}
+                      onPickDate={() => setSnoozeOpen(true)}
+                    />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+              {state.canResume && (
                 <Button
                   variant="secondary"
                   size="sm"
+                  disabled={actions.isPending(task.id)}
+                  onClick={() => void actions.resume(task)}
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Resume
+                </Button>
+              )}
+              {state.canSkip && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={actions.isPending(task.id)}
                   onClick={() => void actions.skip(task)}
                 >
                   <FastForward className="h-3.5 w-3.5" />
                   Skip
                 </Button>
-              ) : (
-                task.schedule.kind === "once" &&
-                task.schedule.due !== today && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() =>
-                      void actions.update(
-                        task,
-                        { schedule: { kind: "once", due: today } },
-                        {
-                          toast: `Moved to today: ${task.title}`,
-                          undoPatch: { schedule: task.schedule },
-                        },
-                      )
-                    }
-                  >
-                    <CalendarDays className="h-3.5 w-3.5" />
-                    Do today
-                  </Button>
-                )
+              )}
+              {state.canDoToday && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={actions.isPending(task.id)}
+                  onClick={() =>
+                    void actions.update(
+                      task,
+                      { schedule: { kind: "once", due: todayPlainDate() } },
+                      {
+                        toast: `Moved to today: ${task.title}`,
+                        undoPatch: { schedule: task.schedule },
+                      },
+                    )
+                  }
+                >
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  Do today
+                </Button>
               )}
             </div>
           )}
@@ -432,6 +454,14 @@ function InspectorBody({
           actions={actions}
           open={snoozeOpen}
           onOpenChange={setSnoozeOpen}
+        />
+      )}
+      {doneDateOpen && (
+        <DoneDateDialog
+          task={task}
+          actions={actions}
+          open={doneDateOpen}
+          onOpenChange={setDoneDateOpen}
         />
       )}
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>

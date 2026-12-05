@@ -155,8 +155,14 @@ class HorologiaRepository(
     return updated
   }
 
-  suspend fun completeTask(taskId: String): TaskActionResponse {
-    val res = requireApi().completeTask(taskId)
+  suspend fun deleteTask(taskId: String) {
+    requireApi().deleteTask(taskId)
+    _data.update { state -> state.copy(tasks = state.tasks.filterNot { it.id == taskId }) }
+    refreshTasksAreasWidget()
+  }
+
+  suspend fun completeTask(taskId: String, completedAt: String? = null): TaskActionResponse {
+    val res = requireApi().completeTask(taskId, completedAt)
     applyTaskUpdate(res.task)
     refreshTasksAreasWidget()
     return res
@@ -171,6 +177,13 @@ class HorologiaRepository(
 
   suspend fun snoozeTask(taskId: String, until: String): TaskActionResponse {
     val res = requireApi().snoozeTask(taskId, until)
+    applyTaskUpdate(res.task)
+    refreshTasksAreasWidget()
+    return res
+  }
+
+  suspend fun unsnoozeTask(taskId: String): TaskActionResponse {
+    val res = requireApi().unsnoozeTask(taskId)
     applyTaskUpdate(res.task)
     refreshTasksAreasWidget()
     return res

@@ -310,12 +310,7 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
           emptySymbol = SFSymbol.checkmarkCircle,
           onRefresh = { todayViewModel.refresh() },
           onOpenTask = { id -> todayPath = todayPath + IosRoute.TaskDetail(id) },
-          onComplete = todayViewModel::completeTask,
-          onDoToday = todayViewModel::doTodayTask,
-          onRemoveDate = todayViewModel::removeTaskDate,
-          onSkip = todayViewModel::skipTask,
-          onSnoozeTomorrow = todayViewModel::snoozeTomorrow,
-          onSnoozeNextWeek = todayViewModel::snoozeNextWeek,
+          onTaskAction = todayViewModel::perform,
           toolbarContent = {
             Button("New task", systemImage = SFSymbol.plus) {
               newTaskAreaId = null
@@ -369,12 +364,7 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
           emptySymbol = SFSymbol.calendar,
           onRefresh = { upcomingViewModel.refresh() },
           onOpenTask = { id -> upcomingPath = upcomingPath + IosRoute.TaskDetail(id) },
-          onComplete = upcomingViewModel::completeTask,
-          onDoToday = upcomingViewModel::doTodayTask,
-          onRemoveDate = upcomingViewModel::removeTaskDate,
-          onSkip = upcomingViewModel::skipTask,
-          onSnoozeTomorrow = upcomingViewModel::snoozeTomorrow,
-          onSnoozeNextWeek = upcomingViewModel::snoozeNextWeek,
+          onTaskAction = upcomingViewModel::perform,
           toolbarContent = {
             Button("New task", systemImage = SFSymbol.plus) {
               newTaskAreaId = null
@@ -480,12 +470,7 @@ private fun IosRouteDestination(
         emptySymbol = SFSymbol.checkmarkCircle,
         onRefresh = { areasViewModel.refresh() },
         onOpenTask = onPushTask,
-        onComplete = areasViewModel::completeTask,
-        onDoToday = areasViewModel::doTodayTask,
-        onRemoveDate = areasViewModel::removeTaskDate,
-        onSkip = areasViewModel::skipTask,
-        onSnoozeTomorrow = areasViewModel::snoozeTomorrow,
-        onSnoozeNextWeek = areasViewModel::snoozeNextWeek,
+        onTaskAction = areasViewModel::perform,
         toolbarContent = {
           Button("Add task", systemImage = SFSymbol.plus) { onAddTaskInArea(route.areaId) }
         },
@@ -514,12 +499,7 @@ private fun <T : Any> TaskListIosView(
   emptySymbol: SFSymbol,
   onRefresh: () -> Unit,
   onOpenTask: (String) -> Unit,
-  onComplete: (TaskWithProjection) -> Unit,
-  onDoToday: (TaskWithProjection) -> Unit,
-  onRemoveDate: (TaskWithProjection) -> Unit,
-  onSkip: (TaskWithProjection) -> Unit,
-  onSnoozeTomorrow: (TaskWithProjection) -> Unit,
-  onSnoozeNextWeek: (TaskWithProjection) -> Unit,
+  onTaskAction: (TaskWithProjection, TaskAction) -> Unit,
   toolbarContent: @Composable () -> Unit,
 ) {
   val hasItems = sections.any { it.items.isNotEmpty() }
@@ -620,12 +600,7 @@ private fun <T : Any> TaskListIosView(
                   subtitle = buildTaskSubtitle(item, areaMap, userMap),
                   isCompleting = completingTaskId == item.id,
                   onOpen = { onOpenTask(item.id) },
-                  onComplete = { onComplete(item) },
-                  onDoToday = { onDoToday(item) },
-                  onRemoveDate = { onRemoveDate(item) },
-                  onSkip = { onSkip(item) },
-                  onSnoozeTomorrow = { onSnoozeTomorrow(item) },
-                  onSnoozeNextWeek = { onSnoozeNextWeek(item) },
+                  onAction = { action -> onTaskAction(item, action) },
                 )
               }
             },
@@ -653,12 +628,7 @@ private fun IosTaskRow(
   subtitle: String?,
   isCompleting: Boolean,
   onOpen: () -> Unit,
-  onComplete: () -> Unit,
-  onDoToday: () -> Unit,
-  onRemoveDate: () -> Unit,
-  onSkip: () -> Unit,
-  onSnoozeTomorrow: () -> Unit,
-  onSnoozeNextWeek: () -> Unit,
+  onAction: (TaskAction) -> Unit,
 ) {
   val actions = availableActionsFor(item)
   val bucket = item.projection.bucket
@@ -689,8 +659,9 @@ private fun IosTaskRow(
                 "Done",
                 systemImage = SFSymbol.checkmarkCircle,
                 modifier = Modifier.tint(Color.green),
-                action = onComplete,
-              )
+              ) {
+                onAction(TaskAction.Complete())
+              }
             }
           },
         )
@@ -703,41 +674,43 @@ private fun IosTaskRow(
                 "Skip",
                 systemImage = SFSymbol.forwardEnd,
                 modifier = Modifier.tint(Color.orange),
-                action = onSkip,
-              )
+              ) {
+                onAction(TaskAction.Skip)
+              }
             }
             if (actions.canSnooze) {
               Button(
                 "Tomorrow",
                 systemImage = SFSymbol.clock,
                 modifier = Modifier.tint(Color.indigo),
-                action = onSnoozeTomorrow,
-              )
+              ) {
+                onAction(TaskAction.snoozeTomorrow())
+              }
+            }
+            if (actions.canResume) {
+              Button(
+                "Resume",
+                systemImage = SFSymbol.play,
+                modifier = Modifier.tint(Color.indigo),
+              ) {
+                onAction(TaskAction.Resume)
+              }
             }
             if (actions.canDoToday) {
               Button(
                 "Do today",
                 systemImage = SFSymbol.sunMax,
                 modifier = Modifier.tint(Color.orange),
-                action = onDoToday,
-              )
+              ) {
+                onAction(TaskAction.DoToday)
+              }
             }
           },
         )
-        .contextMenu {
-          IosTaskContextMenuItems(
-            actions = actions,
-            onComplete = onComplete,
-            onDoToday = onDoToday,
-            onSnoozeTomorrow = onSnoozeTomorrow,
-            onSnoozeNextWeek = onSnoozeNextWeek,
-            onSkip = onSkip,
-            onRemoveDate = onRemoveDate,
-          )
-        },
+        .contextMenu { IosTaskContextMenuItems(actions = actions, onAction = onAction) },
   ) {
     Button(
-      action = onComplete,
+      action = { onAction(TaskAction.Complete()) },
       modifier = Modifier.buttonStyle(PrimitiveButtonStyle.plain),
     ) {
       Image(
@@ -913,6 +886,11 @@ private fun TaskDetailIosView(
 ) {
   val viewModel = remember(taskId) { TaskEditorViewModel(repository = repository, taskId = taskId) }
   val state by viewModel.uiState.collectAsState()
+  var confirmDelete by remember { mutableStateOf(false) }
+  var datePurpose by remember { mutableStateOf<IosTaskDatePurpose?>(null) }
+  val perform: (TaskAction) -> Unit = { action ->
+    viewModel.perform(action, onSuccess = { if (action.closesDetail) onPop() })
+  }
 
   if (state.taskNotFound) {
     IosEmptyState(
@@ -926,9 +904,10 @@ private fun TaskDetailIosView(
   TaskEditorIosForm(
     state = state,
     viewModel = viewModel,
-    onActionDone = onPop,
+    onAction = perform,
+    onPickDate = { datePurpose = it },
     modifier =
-      Modifier.navigationTitle("Task")
+      Modifier.navigationTitle("")
         .toolbarTitleDisplayMode(ToolbarTitleDisplayMode.inline)
         .toolbarItem(ToolbarItemPlacement.topBarTrailing) {
           if (state.isDirty) {
@@ -939,15 +918,89 @@ private fun TaskDetailIosView(
               viewModel.save(onSuccess = {})
             }
           }
-          if (state.availableActions.canRemoveDate) {
-            Menu("More", systemImage = SFSymbol.ellipsisCircle) {
-              Button("Remove due date", systemImage = SFSymbol.calendar) {
-                viewModel.removeDueDate()
-              }
+          Menu("More", systemImage = SFSymbol.ellipsisCircle) {
+            IosTaskManageItems(actions = state.availableActions, onAction = perform)
+            if (state.availableActions.hasManageActions) Divider()
+            Button("Delete task", systemImage = SFSymbol.trash, role = ButtonRole.destructive) {
+              confirmDelete = true
             }
+          }
+        }
+        .alert(
+          "Delete task?",
+          isPresented = confirmDelete,
+          onIsPresentedChange = { confirmDelete = it },
+          actions = {
+            Button("Cancel", role = ButtonRole.cancel) {}
+            Button("Delete", role = ButtonRole.destructive) { perform(TaskAction.Delete) }
+          },
+          message = {
+            Text("\"${state.title}\" and its history will be removed. This can't be undone.")
+          },
+        )
+        .sheet(
+          isPresented = datePurpose != null,
+          onIsPresentedChange = { if (!it) datePurpose = null },
+        ) {
+          datePurpose?.let { purpose ->
+            IosTaskDateSheet(
+              purpose = purpose,
+              onCancel = { datePurpose = null },
+              onPick = { date ->
+                datePurpose = null
+                perform(
+                  when (purpose) {
+                    IosTaskDatePurpose.DONE -> TaskAction.Complete(doneOn = date)
+                    IosTaskDatePurpose.SNOOZE -> TaskAction.snoozeUntil(date)
+                  },
+                )
+              },
+            )
           }
         },
   )
+}
+
+/** Picks when a task was done (today or earlier) or when a snooze ends (tomorrow or later). */
+@Composable
+private fun IosTaskDateSheet(
+  purpose: IosTaskDatePurpose,
+  onCancel: () -> Unit,
+  onPick: (plainDate: String) -> Unit,
+) {
+  val done = purpose == IosTaskDatePurpose.DONE
+  val today = DateFormatting.todayLocalDateString()
+  var selected by remember { mutableStateOf(DateFormatting.addDaysPlainDate(if (done) -1 else 1)) }
+  val valid = if (done) selected <= today else selected > today
+  NavigationStack {
+    Form(
+      modifier =
+        Modifier.navigationTitle(if (done) "When was it done?" else "Snooze until")
+          .toolbarTitleDisplayMode(ToolbarTitleDisplayMode.inline)
+          .toolbarItem(ToolbarItemPlacement.cancellationAction) {
+            Button("Cancel", action = onCancel)
+          }
+          .toolbarItem(ToolbarItemPlacement.confirmationAction) {
+            Button(if (done) "Mark done" else "Snooze", modifier = Modifier.disabled(!valid)) {
+              onPick(selected)
+            }
+          },
+    ) {
+      DatePicker(
+        if (done) "Done on" else "Until",
+        selection = plainDateToEpochSeconds(selected),
+        displayedComponents = DatePickerComponents.date,
+        onSelectionChange = { selected = epochSecondsToPlainDate(it) },
+        modifier = Modifier.datePickerStyle(DatePickerStyle.graphical),
+      )
+      if (!valid) {
+        Text(
+          if (done) "Pick today or an earlier day." else "Pick a day after today.",
+          modifier = Modifier.font(Font.footnote).foregroundStyle(Color.red),
+        )
+      }
+    }
+  }
 }
 
 @Composable
@@ -955,20 +1008,28 @@ private fun TaskEditorIosForm(
   state: TaskEditorUiState,
   viewModel: TaskEditorViewModel,
   modifier: Modifier,
-  onActionDone: () -> Unit = {},
+  onAction: (TaskAction) -> Unit = {},
+  onPickDate: (IosTaskDatePurpose) -> Unit = {},
 ) {
   Form(
     modifier = modifier.scrollDismissesKeyboard(ScrollDismissesKeyboardMode.interactively),
   ) {
-    if (!state.isNew && (state.statusDisplay != null || state.availableActions.hasPrimaryActions)) {
-      Section {
+    // What it is, where it stands, and what you can do about it — then the details.
+    Section {
+      TextField(
+        "Title",
+        text = state.title,
+        prompt = "e.g., Water patio herbs",
+        onTextChange = viewModel::setTitle,
+        modifier = Modifier.font(Font.title3.bold()),
+      )
+      if (!state.isNew) {
         VStack(
           alignment = HorizontalAlignment.leading,
           spacing = 12.0,
           modifier =
             Modifier.frame(maxWidth = Double.POSITIVE_INFINITY, alignment = Alignment.leading)
-              .listRowBackground { ColorView(Color.clear) }
-              .listRowInsets(EdgeInsets(top = 4.0, leading = 0.0, bottom = 4.0, trailing = 0.0)),
+              .padding(Edge.Set.vertical, 4.0),
         ) {
           state.statusDisplay?.let { status ->
             IosStatusDotRow(label = status.label, tone = status.tone)
@@ -976,23 +1037,14 @@ private fun TaskEditorIosForm(
           IosTaskDetailActionBar(
             actions = state.availableActions,
             acting = state.isActing,
-            onComplete = { viewModel.complete(onDone = onActionDone) },
-            onDoToday = { viewModel.doToday() },
-            onSkip = { viewModel.skip(onDone = onActionDone) },
-            onSnoozeTomorrow = { viewModel.snoozeTomorrow(onDone = onActionDone) },
-            onSnoozeNextWeek = { viewModel.snoozeNextWeek(onDone = onActionDone) },
+            onAction = onAction,
+            onPickDate = onPickDate,
           )
         }
       }
     }
 
     Section("Details") {
-      TextField(
-        "Title",
-        text = state.title,
-        prompt = "e.g., Water patio herbs",
-        onTextChange = viewModel::setTitle,
-      )
       Picker(
         "Area",
         selection = state.areaId ?: "__none__",
@@ -1024,7 +1076,7 @@ private fun TaskEditorIosForm(
         onSelectionChange = { viewModel.setScheduleMode(it as ScheduleMode) },
         modifier = Modifier.pickerStyle(PickerStyle.segmented),
       ) {
-        for (opt in ScheduleMode.entries) key(opt) {
+        for (opt in ScheduleMode.pickable) key(opt) {
           Text(opt.label, modifier = Modifier.tag(opt))
         }
       }
@@ -1085,15 +1137,19 @@ private fun TaskEditorIosForm(
               )
             }
             is CalendarPattern.MonthlyDay -> {
-              val dayNum = (pattern.day as? DayOfMonth.Day)?.day ?: 1
-              Stepper(
-                "Day $dayNum of month",
-                value = dayNum,
-                bounds = 1..31,
-                onValueChange = viewModel::setMonthlyDay,
-              )
+              val day = pattern.day
+              if (day is DayOfMonth.Day) {
+                Stepper(
+                  "Day ${day.day} of month",
+                  value = day.day,
+                  bounds = 1..31,
+                  onValueChange = viewModel::setMonthlyDay,
+                )
+              } else {
+                IosCustomScheduleNote()
+              }
             }
-            else -> Unit
+            else -> IosCustomScheduleNote()
           }
         }
       }
@@ -1131,16 +1187,6 @@ private fun TaskEditorIosForm(
     }
 
     if (!state.isNew) {
-      Section(
-        content = {
-          Toggle("Paused", isOn = state.paused, onIsOnChange = viewModel::setPaused)
-        },
-        header = { EmptyView() },
-        footer = {
-          Text("Hide from Today and Upcoming until resumed.")
-        },
-      )
-
       Section("History") {
         if (state.historyEvents.isEmpty()) {
           Text(
@@ -1172,6 +1218,15 @@ private fun TaskEditorIosForm(
       }
     }
   }
+}
+
+@Composable
+private fun IosCustomScheduleNote() {
+  Text(
+    "This schedule uses options the app can't edit yet. Edit it on the web, or pick a mode " +
+      "above to replace it.",
+    modifier = Modifier.font(Font.footnote).foregroundStyle(ShapeStyle.secondary),
+  )
 }
 
 @Composable

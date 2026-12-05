@@ -431,7 +431,10 @@ model TaskEvent {
 
 model CompleteTaskRequest {
   note?: string;
+
+  /** When it was actually done. Defaults to now; may be backdated, never in the future. */
   completedAt?: utcDateTime;
+
   actorUserId?: string;
 }
 

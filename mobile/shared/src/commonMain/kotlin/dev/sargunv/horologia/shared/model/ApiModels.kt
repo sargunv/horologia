@@ -281,6 +281,7 @@ data class TaskUpdate(
   @EncodeDefault val areaId: String? = null,
   val paused: Boolean? = null,
   val schedule: Schedule? = null,
+  val archived: Boolean? = null,
 )
 
 @Serializable
@@ -306,7 +307,8 @@ data class TaskEvent(
   val undoneAt: String? = null,
 )
 
-@Serializable data class CompleteTaskRequest(val note: String? = null)
+@Serializable
+data class CompleteTaskRequest(val note: String? = null, val completedAt: String? = null)
 
 @Serializable data class SkipTaskRequest(val note: String? = null)
 

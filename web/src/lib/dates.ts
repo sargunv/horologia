@@ -195,62 +195,80 @@ export function formatRelativeTime(iso: string): string {
 }
 
 /**
- * Compute RFC3339 timestamps for quick Snooze presets:
- * - Tonight (19:00 local, or +3h if already past 18:00)
- * - Tomorrow (09:00 local next day)
- * - This Weekend (Saturday 09:00 local, or Sunday if today is Saturday)
+ * Quick Snooze presets, without duplicates:
+ * - Tonight (19:00), only before 18:00
+ * - Tomorrow morning (09:00 tomorrow)
+ * - This weekend (Saturday 09:00), only when that isn't tomorrow or today
+ * - Next week (09:00 a week from today)
  */
-export function buildSnoozePresets(): ReadonlyArray<{
+export function buildSnoozePresets(now = new Date()): ReadonlyArray<{
   key: string;
   label: string;
   detail: string;
   until: string;
 }> {
-  const now = new Date();
-
-  const tonight = new Date(now);
-  if (now.getHours() >= 18) {
-    tonight.setHours(now.getHours() + 3, 0, 0, 0);
-  } else {
-    tonight.setHours(19, 0, 0, 0);
-  }
-
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  tomorrow.setHours(9, 0, 0, 0);
-
-  const weekend = new Date(now);
+  const at = (daysAhead: number, hour: number) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() + daysAhead);
+    d.setHours(hour, 0, 0, 0);
+    return d;
+  };
   const day = now.getDay(); // 0 = Sun, 6 = Sat
-  const daysToWeekend = day === 6 ? 1 : (6 - day + 7) % 7 || 7;
-  weekend.setDate(weekend.getDate() + daysToWeekend);
-  weekend.setHours(9, 0, 0, 0);
+  const daysToSaturday = (6 - day + 7) % 7;
 
-  const shortFmt = new Intl.DateTimeFormat(undefined, {
+  const fmt = new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     hour: "numeric",
     minute: "2-digit",
   });
+  const dateFmt = new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
 
-  return [
-    {
+  const presets: Array<{
+    key: string;
+    label: string;
+    until: Date;
+    detail: string;
+  }> = [];
+  if (now.getHours() < 18) {
+    const tonight = at(0, 19);
+    presets.push({
       key: "tonight",
       label: "Tonight",
-      detail: shortFmt.format(tonight),
-      until: tonight.toISOString(),
-    },
-    {
-      key: "tomorrow",
-      label: "Tomorrow morning",
-      detail: shortFmt.format(tomorrow),
-      until: tomorrow.toISOString(),
-    },
-    {
+      until: tonight,
+      detail: fmt.format(tonight),
+    });
+  }
+  const tomorrow = at(1, 9);
+  presets.push({
+    key: "tomorrow",
+    label: "Tomorrow morning",
+    until: tomorrow,
+    detail: fmt.format(tomorrow),
+  });
+  if (daysToSaturday > 1) {
+    const weekend = at(daysToSaturday, 9);
+    presets.push({
       key: "weekend",
-      label: day === 6 ? "Sunday morning" : "This weekend",
-      detail: shortFmt.format(weekend),
-      until: weekend.toISOString(),
-    },
-  ];
+      label: "This weekend",
+      until: weekend,
+      detail: fmt.format(weekend),
+    });
+  }
+  const nextWeek = at(7, 9);
+  presets.push({
+    key: "next-week",
+    label: "Next week",
+    until: nextWeek,
+    detail: dateFmt.format(nextWeek),
+  });
+  return presets.map(({ until, ...rest }) => ({
+    ...rest,
+    until: until.toISOString(),
+  }));
 }
 
 export function plainDateToSnoozeIso(plainDate: string): string {
@@ -265,6 +283,24 @@ export function plainDateToSnoozeIso(plainDate: string): string {
     0,
   );
   return date.toISOString();
+}
+
+/** "today", "yesterday", or "on Wed, Dec 3", to follow a verb. */
+export function dayPhrase(plainDate: string): string {
+  const today = todayPlainDate();
+  if (plainDate === today) return "today";
+  if (plainDate === addDaysPlainDate(today, -1)) return "yesterday";
+  return `on ${formatPlainDate(plainDate)}`;
+}
+
+/**
+ * The instant to record for "done on <date>": now for today, else noon that
+ * day, which keeps a backdated completion on the intended local date.
+ */
+export function completedAtForPlainDate(plainDate: string): string {
+  if (plainDate === todayPlainDate()) return new Date().toISOString();
+  const [y, m, d] = plainDate.split("-").map(Number);
+  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1, 12).toISOString();
 }
 
 export function isAwayPeriodActive(

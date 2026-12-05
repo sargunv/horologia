@@ -22,13 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.EventBusy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
@@ -36,7 +34,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -67,7 +64,9 @@ import dev.sargunv.horologia.shared.model.Weekday
 import dev.sargunv.horologia.shared.repository.HorologiaRepository
 import dev.sargunv.horologia.shared.viewmodel.ScheduleMode
 import dev.sargunv.horologia.shared.viewmodel.SchedulePreviewUiState
+import dev.sargunv.horologia.shared.viewmodel.TaskAction
 import dev.sargunv.horologia.shared.viewmodel.TaskEditorViewModel
+import dev.sargunv.horologia.shared.viewmodel.closesDetail
 import dev.sargunv.horologia.shared.viewmodel.inferMode
 import dev.sargunv.horologia.ui.designsystem.HorologiaChoiceFlow
 import dev.sargunv.horologia.ui.designsystem.HorologiaInsetSurface
@@ -81,6 +80,9 @@ import dev.sargunv.horologia.ui.designsystem.HorologiaStatusDotRow
 import dev.sargunv.horologia.ui.designsystem.HorologiaStepperRow
 import dev.sargunv.horologia.ui.designsystem.HorologiaTaskActionBar
 import dev.sargunv.horologia.ui.designsystem.HorologiaToggleRow
+import dev.sargunv.horologia.ui.designsystem.TaskMenuEntry
+import dev.sargunv.horologia.ui.designsystem.TaskMenuPopup
+import dev.sargunv.horologia.ui.designsystem.manageEntries
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -107,11 +109,15 @@ fun TaskEditorScreen(
     }
   val state by viewModel.uiState.collectAsState()
   var moreMenuOpen by remember { mutableStateOf(false) }
+  var confirmDelete by remember { mutableStateOf(false) }
+  val perform: (TaskAction) -> Unit = { action ->
+    viewModel.perform(action, onSuccess = { if (action.closesDetail) onBack() })
+  }
 
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text(if (state.isNew) "New task" else "Task") },
+        title = { Text(if (state.isNew) "New task" else "") },
         navigationIcon = {
           IconButton(onClick = onBack) {
             Icon(
@@ -129,7 +135,7 @@ fun TaskEditorScreen(
             ) {
               Text(if (state.isSaving) "Adding…" else "Add")
             }
-          } else {
+          } else if (!state.taskNotFound) {
             if (state.isDirty) {
               TextButton(
                 onClick = { viewModel.save(onSuccess = {}) },
@@ -138,28 +144,21 @@ fun TaskEditorScreen(
                 Text(if (state.isSaving) "Saving…" else "Save")
               }
             }
-            if (state.availableActions.canRemoveDate) {
-              Box {
-                IconButton(onClick = { moreMenuOpen = true }, enabled = !state.isActing) {
-                  Icon(Icons.Outlined.MoreVert, contentDescription = "More actions")
-                }
-                DropdownMenuPopup(
-                  expanded = moreMenuOpen,
-                  onDismissRequest = { moreMenuOpen = false },
-                ) {
-                  DropdownMenuGroup(shapes = MenuDefaults.groupShapes()) {
-                    DropdownMenuItem(
-                      text = { Text("Remove due date") },
-                      leadingIcon = { Icon(Icons.Outlined.EventBusy, contentDescription = null) },
-                      shape = MenuDefaults.itemShape(0, 1).shape,
-                      onClick = {
-                        moreMenuOpen = false
-                        viewModel.removeDueDate()
-                      },
-                    )
-                  }
-                }
+            Box {
+              IconButton(onClick = { moreMenuOpen = true }, enabled = !state.isActing) {
+                Icon(Icons.Outlined.MoreVert, contentDescription = "More actions")
               }
+              TaskMenuPopup(
+                expanded = moreMenuOpen,
+                onDismiss = { moreMenuOpen = false },
+                groups =
+                  listOf(
+                    manageEntries(state.availableActions, perform),
+                    listOf(
+                      TaskMenuEntry("Delete task", Icons.Outlined.Delete) { confirmDelete = true },
+                    ),
+                  ),
+              )
             }
           }
         },
@@ -178,37 +177,30 @@ fun TaskEditorScreen(
     }
 
     HorologiaScreenColumn(modifier = Modifier.padding(innerPadding)) {
-      // Status + contextual labeled actions (detail only — zero mystery footer icons).
-      if (
-        !state.isNew && (state.statusDisplay != null || state.availableActions.hasPrimaryActions)
-      ) {
-        HorologiaSection {
-          state.statusDisplay?.let { status ->
-            HorologiaStatusDotRow(label = status.label, tone = status.tone)
-          }
-          HorologiaTaskActionBar(
-            actions = state.availableActions,
-            acting = state.isActing,
-            onComplete = { viewModel.complete(onDone = onBack) },
-            onDoToday = { viewModel.doToday() },
-            onSkip = { viewModel.skip(onDone = onBack) },
-            onSnoozeTomorrow = { viewModel.snoozeTomorrow(onDone = onBack) },
-            onSnoozeNextWeek = { viewModel.snoozeNextWeek(onDone = onBack) },
-          )
-        }
-      }
-
-      // Details section
-      HorologiaSection(title = "Details") {
+      // What it is, where it stands, and what you can do about it — read-first, then details.
+      HorologiaSection {
         OutlinedTextField(
           value = state.title,
           onValueChange = viewModel::setTitle,
           label = { Text("Title") },
           placeholder = { Text("e.g., Water patio herbs") },
           singleLine = true,
+          textStyle = MaterialTheme.typography.titleMedium,
           modifier = Modifier.fillMaxWidth(),
         )
+        if (!state.isNew) {
+          state.statusDisplay?.let { status ->
+            HorologiaStatusDotRow(label = status.label, tone = status.tone)
+          }
+          HorologiaTaskActionBar(
+            actions = state.availableActions,
+            acting = state.isActing,
+            onAction = perform,
+          )
+        }
+      }
 
+      HorologiaSection(title = "Details") {
         val areaOptions =
           remember(state.areas) {
             listOf(AreaOption(null, "No area")) + state.areas.map { AreaOption(it.id, it.name) }
@@ -240,7 +232,6 @@ fun TaskEditorScreen(
         )
       }
 
-      // Schedule section
       HorologiaSection(title = "Schedule") {
         ScheduleBuilderSection(
           schedule = state.schedule,
@@ -256,19 +247,6 @@ fun TaskEditorScreen(
         )
       }
 
-      // Paused toggle (detail only)
-      if (!state.isNew) {
-        HorologiaSection {
-          HorologiaToggleRow(
-            label = "Paused",
-            description = "Hide from Today and Upcoming until resumed",
-            checked = state.paused,
-            onCheckedChange = viewModel::setPaused,
-          )
-        }
-      }
-
-      // History (detail only)
       if (!state.isNew) {
         HorologiaSection(title = "History") {
           if (state.historyEvents.isEmpty()) {
@@ -313,6 +291,25 @@ fun TaskEditorScreen(
       Spacer(Modifier.height(HorologiaSpacing.md))
     }
   }
+
+  if (confirmDelete) {
+    AlertDialog(
+      onDismissRequest = { confirmDelete = false },
+      title = { Text("Delete task?") },
+      text = { Text("\"${state.title}\" and its history will be removed. This can't be undone.") },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            confirmDelete = false
+            perform(TaskAction.Delete)
+          },
+        ) {
+          Text("Delete", color = MaterialTheme.colorScheme.error)
+        }
+      },
+      dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+    )
+  }
 }
 
 @Composable
@@ -333,7 +330,7 @@ private fun ScheduleBuilderSection(
 
   Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
     HorologiaSegmentedChoice(
-      options = ScheduleMode.entries,
+      options = ScheduleMode.pickable,
       selected = mode,
       labelOf = { it.label },
       onSelect = onSelectMode,
@@ -407,6 +404,15 @@ private fun ScheduleBuilderSection(
               onChange = onEveryNWeeksChange,
             )
           }
+        }
+        ScheduleMode.CUSTOM -> {
+          Text(
+            text =
+              "This schedule uses options the app can't edit yet. Edit it on the web, " +
+                "or pick a mode above to replace it.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
         ScheduleMode.MONTHLY -> {
           val monthly = (schedule as? Schedule.Calendar)?.pattern as? CalendarPattern.MonthlyDay

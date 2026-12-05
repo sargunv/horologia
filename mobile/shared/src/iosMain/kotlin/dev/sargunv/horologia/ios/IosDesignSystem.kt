@@ -9,6 +9,7 @@ import dev.sargunv.horologia.shared.repository.ToastMessage
 import dev.sargunv.horologia.shared.repository.ToastTone
 import dev.sargunv.horologia.shared.viewmodel.SectionTone
 import dev.sargunv.horologia.shared.viewmodel.StatusTone
+import dev.sargunv.horologia.shared.viewmodel.TaskAction
 import dev.sargunv.horologia.shared.viewmodel.TaskAvailableActions
 import kotlinx.coroutines.delay
 
@@ -133,82 +134,140 @@ internal fun IosWeekdayPicker(
   }
 }
 
+/** Which date an [IosTaskDateSheet] asks for. */
+internal enum class IosTaskDatePurpose {
+  /** When it was done: today or earlier. */
+  DONE,
+
+  /** When a snooze ends: tomorrow or later. */
+  SNOOZE,
+}
+
 /**
- * Contextual, explicitly labeled task actions for the iOS Task Detail header.
- *
- * Rendered in a native SwiftUI `ControlGroup` on the grouped canvas so actions feel like Apple
- * Reminders / Contacts rather than a Material bottom bar.
+ * Lifecycle actions for the Task Detail header, as one row of bordered buttons: **Done** (tap to
+ * finish now, hold for done yesterday or on a date), **Snooze** (presets, a date, or until resumed)
+ * or **Resume**, and **Skip** for recurring tasks or **Do today** for one-offs. Remove date, Won't
+ * do, and Delete live in the toolbar's More menu.
  */
 @Composable
 internal fun IosTaskDetailActionBar(
   actions: TaskAvailableActions,
   acting: Boolean,
-  onComplete: () -> Unit,
-  onDoToday: () -> Unit,
-  onSkip: () -> Unit,
-  onSnoozeTomorrow: () -> Unit,
-  onSnoozeNextWeek: () -> Unit,
+  onAction: (TaskAction) -> Unit,
+  onPickDate: (IosTaskDatePurpose) -> Unit,
 ) {
-  if (!actions.hasPrimaryActions) return
-  ControlGroup(modifier = Modifier.disabled(acting)) {
-    if (actions.canComplete) {
-      Button(
-        "Done",
-        systemImage = SFSymbol.checkmark,
-        action = onComplete,
-      )
-    }
-    if (actions.canDoToday) {
-      Button(
-        "Do today",
-        systemImage = SFSymbol.sunMax,
-        action = onDoToday,
-      )
-    }
+  if (!actions.canComplete) return
+  // Bordered buttons in one row; inside a Form a ControlGroup degrades to stacked list rows.
+  val secondary = Modifier.buttonStyle(PrimitiveButtonStyle.bordered).lineLimit(1).fixedSize()
+  HStack(
+    spacing = 8.0,
+    modifier =
+      Modifier.disabled(acting).controlSize(ControlSize.regular).labelStyle(LabelStyle.titleOnly),
+  ) {
+    Menu(
+      LocalizedKey("Done"),
+      systemImage = SFSymbol.checkmark,
+      content = { IosDoneEarlierItems(onAction = onAction, onPickDate = onPickDate) },
+      primaryAction = { onAction(TaskAction.Complete()) },
+      modifier =
+        Modifier.buttonStyle(PrimitiveButtonStyle.borderedProminent).lineLimit(1).fixedSize(),
+    )
     if (actions.canSnooze) {
-      Menu("Snooze", systemImage = SFSymbol.clock) {
-        Button("Until tomorrow", systemImage = SFSymbol.clock, action = onSnoozeTomorrow)
-        Button("Next week", systemImage = SFSymbol.calendar, action = onSnoozeNextWeek)
+      Menu("Snooze", systemImage = SFSymbol.clock, modifier = secondary) {
+        IosSnoozeItems(onAction = onAction, onPickDate = onPickDate)
+      }
+    }
+    if (actions.canResume) {
+      Button("Resume", systemImage = SFSymbol.play, modifier = secondary) {
+        onAction(TaskAction.Resume)
       }
     }
     if (actions.canSkip) {
-      Button(
-        "Skip",
-        systemImage = SFSymbol.forwardEnd,
-        action = onSkip,
-      )
+      Button("Skip", systemImage = SFSymbol.forwardEnd, modifier = secondary) {
+        onAction(TaskAction.Skip)
+      }
+    }
+    if (actions.canDoToday) {
+      Button("Do today", systemImage = SFSymbol.sunMax, modifier = secondary) {
+        onAction(TaskAction.DoToday)
+      }
     }
   }
 }
 
-/** Contextual SwiftUI `.contextMenu` items for long-pressing a task row. */
+@Composable
+private fun IosDoneEarlierItems(
+  onAction: (TaskAction) -> Unit,
+  onPickDate: ((IosTaskDatePurpose) -> Unit)?,
+) {
+  Button("Done yesterday", systemImage = SFSymbol.clockArrowCirclepath) {
+    onAction(TaskAction.doneYesterday())
+  }
+  if (onPickDate != null) {
+    Button("Done on a date…", systemImage = SFSymbol.calendar) {
+      onPickDate(IosTaskDatePurpose.DONE)
+    }
+  }
+}
+
+@Composable
+private fun IosSnoozeItems(
+  onAction: (TaskAction) -> Unit,
+  onPickDate: ((IosTaskDatePurpose) -> Unit)?,
+) {
+  Button("Until tomorrow", systemImage = SFSymbol.clock) { onAction(TaskAction.snoozeTomorrow()) }
+  Button("Until next week", systemImage = SFSymbol.calendar) {
+    onAction(TaskAction.snoozeNextWeek())
+  }
+  if (onPickDate != null) {
+    Button("Until a date…", systemImage = SFSymbol.calendar) {
+      onPickDate(IosTaskDatePurpose.SNOOZE)
+    }
+  }
+  Divider()
+  Button("Indefinitely", systemImage = SFSymbol.pause) {
+    onAction(TaskAction.SnoozeIndefinitely)
+  }
+}
+
+/** Remove date and Won't do: actions that change the task rather than today's occurrence. */
+@Composable
+internal fun IosTaskManageItems(actions: TaskAvailableActions, onAction: (TaskAction) -> Unit) {
+  if (actions.canRemoveDate) {
+    Button("Remove date", systemImage = SFSymbol.calendar) { onAction(TaskAction.RemoveDate) }
+  }
+  if (actions.canWontDo) {
+    Button("Won't do", systemImage = SFSymbol.xmarkCircle) { onAction(TaskAction.WontDo) }
+  }
+}
+
+/** Long-press `.contextMenu` for a task row: every lifecycle action, grouped like the web menu. */
 @Composable
 internal fun IosTaskContextMenuItems(
   actions: TaskAvailableActions,
-  onComplete: () -> Unit,
-  onDoToday: () -> Unit,
-  onSnoozeTomorrow: () -> Unit,
-  onSnoozeNextWeek: () -> Unit,
-  onSkip: () -> Unit,
-  onRemoveDate: () -> Unit,
+  onAction: (TaskAction) -> Unit,
 ) {
-  if (actions.canComplete) {
-    Button("Done", systemImage = SFSymbol.checkmarkCircle, action = onComplete)
+  if (!actions.canComplete) return
+  Button("Done", systemImage = SFSymbol.checkmarkCircle) { onAction(TaskAction.Complete()) }
+  IosDoneEarlierItems(onAction = onAction, onPickDate = null)
+  Divider()
+  if (actions.canSkip) {
+    Button("Skip this time", systemImage = SFSymbol.forwardEnd) { onAction(TaskAction.Skip) }
   }
   if (actions.canDoToday) {
-    Button("Do today", systemImage = SFSymbol.sunMax, action = onDoToday)
+    Button("Do today", systemImage = SFSymbol.sunMax) { onAction(TaskAction.DoToday) }
   }
   if (actions.canSnooze) {
     Menu("Snooze", systemImage = SFSymbol.clock) {
-      Button("Until tomorrow", systemImage = SFSymbol.clock, action = onSnoozeTomorrow)
-      Button("Next week", systemImage = SFSymbol.calendar, action = onSnoozeNextWeek)
+      IosSnoozeItems(onAction = onAction, onPickDate = null)
     }
   }
-  if (actions.canSkip) {
-    Button("Skip this time", systemImage = SFSymbol.forwardEnd, action = onSkip)
+  if (actions.canResume) {
+    Button("Resume", systemImage = SFSymbol.play) { onAction(TaskAction.Resume) }
   }
-  if (actions.canRemoveDate) {
-    Button("Remove due date", systemImage = SFSymbol.calendar, action = onRemoveDate)
+  if (actions.hasManageActions) {
+    Divider()
+    IosTaskManageItems(actions = actions, onAction = onAction)
   }
 }
 

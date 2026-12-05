@@ -4,13 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.sargunv.horologia.shared.date.DateFormatting
 import dev.sargunv.horologia.shared.model.AwayPeriod
-import dev.sargunv.horologia.shared.model.Schedule
 import dev.sargunv.horologia.shared.model.TaskStatusBucket
-import dev.sargunv.horologia.shared.model.TaskUpdate
 import dev.sargunv.horologia.shared.model.TaskWithProjection
-import dev.sargunv.horologia.shared.network.userMessage
 import dev.sargunv.horologia.shared.repository.HorologiaRepository
-import dev.sargunv.horologia.shared.repository.ToastTone
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -99,92 +95,16 @@ class TodayViewModel(
     viewModelScope.launch { repository.refreshAll(showSpinner = false) }
   }
 
-  fun completeTask(item: TaskWithProjection) {
+  private val performer = TaskActionPerformer(repository, viewModelScope)
+
+  fun perform(item: TaskWithProjection, action: TaskAction) {
     viewModelScope.launch {
-      completingId.value = item.id
+      val completing = action is TaskAction.Complete
+      if (completing) completingId.value = item.id
       try {
-        val res = repository.completeTask(item.id)
-        repository.showToast(
-          title = "Completed \"${item.title}\"",
-          actionLabel = "Undo",
-          onAction = { undoEvent(item.id, res.event.id) },
-        )
-      } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
+        performer.perform(item, action)
       } finally {
-        completingId.value = null
-      }
-    }
-  }
-
-  fun skipTask(item: TaskWithProjection) {
-    viewModelScope.launch {
-      try {
-        val res = repository.skipTask(item.id)
-        repository.showToast(
-          title = "Skipped \"${item.title}\"",
-          actionLabel = "Undo",
-          onAction = { undoEvent(item.id, res.event.id) },
-        )
-      } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
-      }
-    }
-  }
-
-  fun snoozeTomorrow(item: TaskWithProjection) =
-    snoozeTask(item, DateFormatting.tomorrowMorningIso(), "tomorrow")
-
-  fun snoozeNextWeek(item: TaskWithProjection) =
-    snoozeTask(item, DateFormatting.nextWeekMorningIso(), "next week")
-
-  fun doTodayTask(item: TaskWithProjection) =
-    updateOnceDue(item, DateFormatting.todayLocalDateString(), "Moved \"${item.title}\" to today")
-
-  fun removeTaskDate(item: TaskWithProjection) =
-    updateOnceDue(item, null, "Moved \"${item.title}\" to Anytime")
-
-  private fun updateOnceDue(item: TaskWithProjection, due: String?, toastTitle: String) {
-    val previous = item.schedule
-    viewModelScope.launch {
-      try {
-        repository.updateTask(item.id, TaskUpdate(schedule = Schedule.Once(due = due)))
-        repository.showToast(
-          title = toastTitle,
-          actionLabel = "Undo",
-          onAction = {
-            viewModelScope.launch {
-              try {
-                repository.updateTask(item.id, TaskUpdate(schedule = previous))
-              } catch (err: Throwable) {
-                repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
-              }
-            }
-          },
-        )
-      } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
-      }
-    }
-  }
-
-  private fun snoozeTask(item: TaskWithProjection, until: String, label: String) {
-    viewModelScope.launch {
-      try {
-        repository.snoozeTask(item.id, until)
-        repository.showToast("Snoozed until $label")
-      } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
-      }
-    }
-  }
-
-  private fun undoEvent(taskId: String, eventId: String) {
-    viewModelScope.launch {
-      try {
-        repository.undoTaskEvent(taskId, eventId)
-      } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
+        if (completing) completingId.value = null
       }
     }
   }

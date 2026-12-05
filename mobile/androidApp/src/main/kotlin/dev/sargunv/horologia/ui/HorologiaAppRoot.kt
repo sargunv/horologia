@@ -394,12 +394,7 @@ private fun MainTabsScaffold(
             emptyDescription = "No tasks due.",
             onRefresh = todayViewModel::refresh,
             onPressTask = { onOpenTask(it.id) },
-            onCompleteTask = todayViewModel::completeTask,
-            onDoTodayTask = todayViewModel::doTodayTask,
-            onRemoveTaskDate = todayViewModel::removeTaskDate,
-            onSkipTask = todayViewModel::skipTask,
-            onSnoozeTomorrow = todayViewModel::snoozeTomorrow,
-            onSnoozeNextWeek = todayViewModel::snoozeNextWeek,
+            onTaskAction = todayViewModel::perform,
           )
         }
         MainTab.UPCOMING -> {
@@ -431,12 +426,7 @@ private fun MainTabsScaffold(
               },
             onRefresh = upcomingViewModel::refresh,
             onPressTask = { onOpenTask(it.id) },
-            onCompleteTask = upcomingViewModel::completeTask,
-            onDoTodayTask = upcomingViewModel::doTodayTask,
-            onRemoveTaskDate = upcomingViewModel::removeTaskDate,
-            onSkipTask = upcomingViewModel::skipTask,
-            onSnoozeTomorrow = upcomingViewModel::snoozeTomorrow,
-            onSnoozeNextWeek = upcomingViewModel::snoozeNextWeek,
+            onTaskAction = upcomingViewModel::perform,
           )
         }
         MainTab.AREAS -> {

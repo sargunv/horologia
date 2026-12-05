@@ -332,7 +332,16 @@ pub async fn complete(
     OptionalJson(req): OptionalJson<CompleteTaskRequest>,
 ) -> AppResult<Json<TaskActionResponse>> {
     let (_, tz) = state.household_with_tz().await?;
-    let completed_at = req.completed_at.unwrap_or_else(Utc::now);
+    let now = Utc::now();
+    let completed_at = req.completed_at.unwrap_or(now);
+    // Backdating ("done yesterday") is fine; logging a completion that hasn't
+    // happened yet would let a task look satisfied before anyone did it.
+    if completed_at > now + chrono::Duration::minutes(5) {
+        return Err(AppError::bad_request(
+            "completed_at_in_future",
+            "completedAt cannot be in the future",
+        ));
+    }
     let actor_id = match req.actor_user_id {
         Some(aid) => {
             if state.store.get_user(&aid).await?.is_none() {

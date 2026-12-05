@@ -1,7 +1,7 @@
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use axum::http::{Method, Request, StatusCode};
-use chrono::{Duration, Utc};
+use chrono::{Duration, Timelike, Utc};
 use horologia_core::{
     Area, AreaSummary, AwayPeriod, CalendarDuration, CalendarPattern, DurationUnit,
     HouseholdSettings, MissPolicy, Ownership, PreferredDays, RuleExecutionRecord, RuleMode,
@@ -1963,6 +1963,61 @@ async fn once_task_cannot_be_double_completed_and_undo_reopens() {
     assert_eq!(status, StatusCode::OK);
     let reopened: TaskWithProjection = parse_json(&body);
     assert_eq!(reopened.projection.bucket, TaskStatusBucket::Anytime);
+}
+
+#[tokio::test]
+async fn complete_accepts_backdated_and_rejects_future_completed_at() {
+    let app = TestApp::new().await;
+    let (_admin, cookie) = app.setup_admin().await;
+
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            "/api/v1/tasks",
+            Some(&cookie),
+            None,
+            Some(json!({
+                "title": "dishwasher",
+                "schedule": {
+                    "kind": "after_completion",
+                    "interval": { "count": 3, "unit": "days" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: TaskWithProjection = parse_json(&body);
+
+    let future = Utc::now() + chrono::Duration::days(1);
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", created.task.id),
+            Some(&cookie),
+            None,
+            Some(json!({ "completedAt": future.to_rfc3339() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let err: Value = parse_json(&body);
+    assert_eq!(err["code"], "completed_at_in_future");
+
+    let yesterday = (Utc::now() - chrono::Duration::days(1))
+        .with_nanosecond(0)
+        .unwrap();
+    let (status, _, body) = app
+        .json_request(
+            Method::POST,
+            &format!("/api/v1/tasks/{}/complete", created.task.id),
+            Some(&cookie),
+            None,
+            Some(json!({ "completedAt": yesterday.to_rfc3339() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let done: TaskActionResponse = parse_json(&body);
+    assert_eq!(done.event.occurred_at, yesterday);
+    assert_eq!(done.task.projection.last_completed_at, Some(yesterday));
 }
 
 #[tokio::test]
