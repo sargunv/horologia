@@ -4,7 +4,7 @@ plugins {
 }
 
 val horologiaVersionName =
-  System.getenv("HOROLOGIA_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.4.2"
+  System.getenv("HOROLOGIA_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.5.0"
 val horologiaVersionCode = System.getenv("HOROLOGIA_VERSION_CODE")?.toIntOrNull() ?: 1
 val keystorePath = System.getenv("HOROLOGIA_KEYSTORE")?.takeIf { it.isNotBlank() }
 

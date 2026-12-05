@@ -142,7 +142,7 @@ class IosWidgetBridge(private val onReloadRequested: () -> Unit) : WidgetBridge 
 
 fun iosPlatformInfo(): PlatformInfo {
   val version =
-    NSBundle.mainBundle.infoDictionary?.get("CFBundleShortVersionString") as? String ?: "0.4.2"
+    NSBundle.mainBundle.infoDictionary?.get("CFBundleShortVersionString") as? String ?: "0.5.0"
   val device = UIDevice.currentDevice.name.ifBlank { "iPhone" }
   return PlatformInfo(osName = "ios", appVersion = version, deviceLabel = "Mobile · $device")
 }

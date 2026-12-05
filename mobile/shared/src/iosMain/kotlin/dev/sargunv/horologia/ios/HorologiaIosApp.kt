@@ -72,7 +72,7 @@ private fun HorologiaIosRoot(appViewModel: AppViewModel) {
   val auth by appViewModel.auth.collectAsState()
   val toast by appViewModel.toast.collectAsState()
 
-  ZStack(alignment = Alignment.bottom) {
+  ZStack(alignment = Alignment.top) {
     when {
       auth.hydrating -> {
         VStack(spacing = 12.0) { ProgressView() }
@@ -100,42 +100,90 @@ private fun SignInIosView(appViewModel: AppViewModel) {
   var authTrigger by remember { mutableStateOf(0) }
   var pendingUrl by remember { mutableStateOf("") }
 
+  fun beginSignIn() {
+    val pending = appViewModel.beginOidcSignIn(auth.serverUrl)
+    if (pending != null) {
+      pendingUrl = pending.loginUrl
+      authTrigger++
+    }
+  }
+
   NavigationStack {
-    Form(modifier = Modifier.navigationTitle("Horologia")) {
+    Form(
+      modifier =
+        Modifier.navigationTitle("Horologia")
+          .toolbarTitleDisplayMode(ToolbarTitleDisplayMode.inline)
+          .scrollDismissesKeyboard(ScrollDismissesKeyboardMode.interactively),
+    ) {
+      Section {
+        VStack(
+          spacing = 8.0,
+          modifier =
+            Modifier.frame(maxWidth = Double.POSITIVE_INFINITY)
+              .padding(Edge.Set.vertical, 12.0)
+              .listRowBackground { ColorView(Color.clear) },
+        ) {
+          Image(
+            systemName = SFSymbol.clock,
+            modifier =
+              Modifier.font(Font.largeTitle)
+                .symbolRenderingMode(SymbolRenderingMode.hierarchical)
+                .foregroundStyle(Color.accentColor),
+          )
+          Text("Horologia", modifier = Modifier.font(Font.title.bold()))
+          Text(
+            "Household task cadence",
+            modifier = Modifier.font(Font.subheadline).foregroundStyle(ShapeStyle.secondary),
+          )
+        }
+      }
+
       Section("Server") {
         TextField(
           "Server URL",
           text = auth.serverUrl,
           prompt = "https://horologia.example.com",
           onTextChange = appViewModel::updateServerUrlInput,
-          modifier = Modifier.keyboardType(KeyboardType.Url).textContentType(TextContentType.Url),
+          modifier =
+            Modifier.keyboardType(KeyboardType.Url)
+              .textContentType(TextContentType.Url)
+              .textInputAutocapitalization(TextInputAutocapitalization.never)
+              .autocorrectionDisabled(true)
+              .submitLabel(SubmitLabel.go),
         )
       }
 
       Section {
         Button(
-          auth.probedStatus?.oidcLabel?.let { "Sign in with $it" } ?: "Sign in",
+          action = { beginSignIn() },
           modifier =
-            Modifier.disabled(auth.signingIn || auth.serverUrl.isBlank()).webAuthenticationSession(
-              trigger = authTrigger,
-              url = pendingUrl,
-              callbackUrlScheme = "horologia",
-              ephemeral = false,
-            ) { callbackUrl, failure ->
-              if (callbackUrl != null) {
-                appViewModel.handleOidcCallback(callbackUrl)
-              } else {
-                appViewModel.cancelOidcSignIn(failure)
+            Modifier.frame(maxWidth = Double.POSITIVE_INFINITY)
+              .buttonStyle(PrimitiveButtonStyle.borderedProminent)
+              .controlSize(ControlSize.large)
+              .disabled(auth.signingIn || auth.serverUrl.isBlank())
+              .webAuthenticationSession(
+                trigger = authTrigger,
+                url = pendingUrl,
+                callbackUrlScheme = "horologia",
+                ephemeral = false,
+              ) { callbackUrl, failure ->
+                if (callbackUrl != null) {
+                  appViewModel.handleOidcCallback(callbackUrl)
+                } else {
+                  appViewModel.cancelOidcSignIn(failure)
+                }
               }
-            },
+              .listRowBackground { ColorView(Color.clear) }
+              .listRowInsets(EdgeInsets(top = 0.0, leading = 0.0, bottom = 0.0, trailing = 0.0)),
         ) {
-          val pending = appViewModel.beginOidcSignIn(auth.serverUrl)
-          if (pending != null) {
-            pendingUrl = pending.loginUrl
-            authTrigger++
-          }
+          Text(
+            auth.probedStatus?.oidcLabel?.let { "Sign in with $it" } ?: "Sign in",
+            modifier = Modifier.frame(maxWidth = Double.POSITIVE_INFINITY),
+          )
         }
+      }
 
+      Section {
         Button(
           if (auth.probing) "Checking server…" else "Check server",
           modifier = Modifier.disabled(auth.probing || auth.serverUrl.isBlank()),
@@ -147,8 +195,9 @@ private fun SignInIosView(appViewModel: AppViewModel) {
       auth.probedStatus?.let { status ->
         if (status.oidcEnabled) {
           Section {
-            Text(
+            Label(
               "Connected · ${status.oidcLabel}",
+              systemImage = SFSymbol.checkmarkCircleFill,
               modifier = Modifier.foregroundStyle(Color.green),
             )
           }
@@ -268,10 +317,7 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
           onSnoozeTomorrow = todayViewModel::snoozeTomorrow,
           onSnoozeNextWeek = todayViewModel::snoozeNextWeek,
           toolbarContent = {
-            Button(
-              "New task",
-              systemImage = SFSymbol.plus,
-            ) {
+            Button("New task", systemImage = SFSymbol.plus) {
               newTaskAreaId = null
               showNewTask = true
             }
@@ -481,6 +527,7 @@ private fun <T : Any> TaskListIosView(
   List(
     modifier =
       Modifier.navigationTitle(title)
+        .scrollDismissesKeyboard(ScrollDismissesKeyboardMode.interactively)
         .toolbarItem(ToolbarItemPlacement.topBarTrailing) { toolbarContent() }
         .refreshable { onRefresh() },
   ) {
@@ -492,7 +539,10 @@ private fun <T : Any> TaskListIosView(
           onSelectionChange = { next ->
             @Suppress("UNCHECKED_CAST") onSelectFilter(next as T)
           },
-          modifier = Modifier.pickerStyle(PickerStyle.segmented),
+          modifier =
+            Modifier.pickerStyle(PickerStyle.segmented)
+              .listRowBackground { ColorView(Color.clear) }
+              .listRowInsets(EdgeInsets(top = 0.0, leading = 0.0, bottom = 0.0, trailing = 0.0)),
         ) {
           for (opt in filterOptions) key(opt) {
             Text(filterLabel(opt), modifier = Modifier.tag(opt))
@@ -503,7 +553,10 @@ private fun <T : Any> TaskListIosView(
 
     if (activeAway != null) {
       Section {
-        Button(action = { onPressAway?.invoke() }) {
+        Button(
+          action = { onPressAway?.invoke() },
+          modifier = Modifier.buttonStyle(PrimitiveButtonStyle.plain),
+        ) {
           HStack(spacing = 10.0) {
             Image(systemName = SFSymbol.airplane, modifier = Modifier.foregroundStyle(Color.orange))
             VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) {
@@ -516,6 +569,11 @@ private fun <T : Any> TaskListIosView(
                 modifier = Modifier.font(Font.caption).foregroundStyle(ShapeStyle.secondary),
               )
             }
+            Spacer()
+            Image(
+              systemName = SFSymbol.chevronRight,
+              modifier = Modifier.font(Font.caption).foregroundStyle(ShapeStyle.secondary),
+            )
           }
         }
       }
@@ -527,19 +585,27 @@ private fun <T : Any> TaskListIosView(
       }
       errorMessage != null && !hasItems -> {
         Section {
-          IosErrorBlock(
+          IosErrorState(
             title = "Could not reach Horologia",
             message = errorMessage,
             onRetry = onRefresh,
+            modifier =
+              Modifier.padding(Edge.Set.vertical, 24.0).listRowBackground {
+                ColorView(Color.clear)
+              },
           )
         }
       }
       !hasItems -> {
         Section {
-          IosEmptyBlock(
+          IosEmptyState(
             title = emptyTitle,
             description = emptyDescription,
             symbol = emptySymbol,
+            modifier =
+              Modifier.padding(Edge.Set.vertical, 32.0).listRowBackground {
+                ColorView(Color.clear)
+              },
           )
         }
       }
@@ -570,7 +636,7 @@ private fun <T : Any> TaskListIosView(
                   modifier = Modifier.foregroundStyle(iosSectionColor(section.tone)),
                 )
                 Spacer()
-                Text(section.items.size.toString())
+                Text(section.items.size.toString(), modifier = Modifier.monospacedDigit())
               }
             },
           )
@@ -619,7 +685,12 @@ private fun IosTaskRow(
           allowsFullSwipe = true,
           content = {
             if (actions.canComplete) {
-              Button("Complete", systemImage = SFSymbol.checkmarkCircle, action = onComplete)
+              Button(
+                "Done",
+                systemImage = SFSymbol.checkmarkCircle,
+                modifier = Modifier.tint(Color.green),
+                action = onComplete,
+              )
             }
           },
         )
@@ -628,16 +699,42 @@ private fun IosTaskRow(
           allowsFullSwipe = false,
           content = {
             if (actions.canSkip) {
-              Button("Skip", systemImage = SFSymbol.forwardEnd, action = onSkip)
+              Button(
+                "Skip",
+                systemImage = SFSymbol.forwardEnd,
+                modifier = Modifier.tint(Color.orange),
+                action = onSkip,
+              )
             }
             if (actions.canSnooze) {
-              Button("Tomorrow", systemImage = SFSymbol.clock, action = onSnoozeTomorrow)
+              Button(
+                "Tomorrow",
+                systemImage = SFSymbol.clock,
+                modifier = Modifier.tint(Color.indigo),
+                action = onSnoozeTomorrow,
+              )
             }
             if (actions.canDoToday) {
-              Button("Do today", systemImage = SFSymbol.sunMax, action = onDoToday)
+              Button(
+                "Do today",
+                systemImage = SFSymbol.sunMax,
+                modifier = Modifier.tint(Color.orange),
+                action = onDoToday,
+              )
             }
           },
-        ),
+        )
+        .contextMenu {
+          IosTaskContextMenuItems(
+            actions = actions,
+            onComplete = onComplete,
+            onDoToday = onDoToday,
+            onSnoozeTomorrow = onSnoozeTomorrow,
+            onSnoozeNextWeek = onSnoozeNextWeek,
+            onSkip = onSkip,
+            onRemoveDate = onRemoveDate,
+          )
+        },
   ) {
     Button(
       action = onComplete,
@@ -653,7 +750,7 @@ private fun IosTaskRow(
       action = onOpen,
       modifier = Modifier.buttonStyle(PrimitiveButtonStyle.plain),
     ) {
-      HStack {
+      HStack(spacing = 8.0, modifier = Modifier.contentShape(Rectangle())) {
         VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) {
           Text(
             item.title,
@@ -673,20 +770,27 @@ private fun IosTaskRow(
         if (!hideReason) {
           Text(
             item.projection.reason,
-            modifier = Modifier.font(Font.caption).foregroundStyle(reasonColor),
+            modifier = Modifier.font(Font.caption).monospacedDigit().foregroundStyle(reasonColor),
           )
         }
+        if (item.projection.openOccurrenceCount > 1) {
+          Text(
+            "×${item.projection.openOccurrenceCount}",
+            modifier =
+              Modifier.font(Font.caption2.bold())
+                .monospacedDigit()
+                .foregroundStyle(Color.red)
+                .padding(EdgeInsets(top = 2.0, leading = 6.0, bottom = 2.0, trailing = 6.0))
+                .background(Color.red.opacity(0.14))
+                .clipShape(Capsule()),
+          )
+        }
+        Image(
+          systemName = SFSymbol.chevronRight,
+          modifier = Modifier.font(Font.caption2).foregroundStyle(ShapeStyle.secondary),
+        )
       }
     }
-
-    IosTaskOverflowMenu(
-      actions = actions,
-      onDoToday = onDoToday,
-      onSnoozeTomorrow = onSnoozeTomorrow,
-      onSnoozeNextWeek = onSnoozeNextWeek,
-      onSkip = onSkip,
-      onRemoveDate = onRemoveDate,
-    )
   }
 }
 
@@ -706,12 +810,17 @@ private fun AreasIosListView(
         .refreshable { onRefresh() },
   ) {
     if (state.isLoading) {
-      IosLoadingRow()
+      Section { IosLoadingRow() }
     } else if (state.areas.isEmpty()) {
-      IosEmptyBlock(
-        title = "No areas yet",
-        description = "Group tasks by room or domain like Kitchen, Patio, or Car.",
-      )
+      Section {
+        IosEmptyState(
+          title = "No areas yet",
+          description = "Group tasks by room or domain like Kitchen, Patio, or Car.",
+          symbol = SFSymbol.squareGrid2x2,
+          modifier =
+            Modifier.padding(Edge.Set.vertical, 32.0).listRowBackground { ColorView(Color.clear) },
+        )
+      }
     } else {
       for (area in state.areas) key(area.id) {
         val statusColor =
@@ -726,24 +835,34 @@ private fun AreasIosListView(
             area.dueCount > 0 -> "${area.dueCount} due"
             else -> "All caught up"
           }
+        val taskWord = if (area.taskCount == 1) "task" else "tasks"
+        val countLine =
+          if (area.anytimeCount > 0) {
+            "${area.taskCount} $taskWord, ${area.anytimeCount} anytime"
+          } else {
+            "${area.taskCount} $taskWord"
+          }
         Button(
           action = { onOpenArea(area.id) },
           modifier = Modifier.buttonStyle(PrimitiveButtonStyle.plain),
         ) {
-          HStack(spacing = 12.0) {
+          HStack(spacing = 12.0, modifier = Modifier.contentShape(Rectangle())) {
             IosStatusDot(color = statusColor, size = 10.0)
             VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) {
               Text(area.name, modifier = Modifier.font(Font.headline))
               Text(
-                "${area.taskCount} ${if (area.taskCount == 1) "task" else "tasks"}",
+                countLine,
                 modifier = Modifier.font(Font.caption).foregroundStyle(ShapeStyle.secondary),
               )
             }
             Spacer()
-            Text(statusLabel, modifier = Modifier.font(Font.caption).foregroundStyle(statusColor))
+            Text(
+              statusLabel,
+              modifier = Modifier.font(Font.caption).monospacedDigit().foregroundStyle(statusColor),
+            )
             Image(
               systemName = SFSymbol.chevronRight,
-              modifier = Modifier.font(Font.caption).foregroundStyle(ShapeStyle.secondary),
+              modifier = Modifier.font(Font.caption2).foregroundStyle(ShapeStyle.secondary),
             )
           }
         }
@@ -796,7 +915,11 @@ private fun TaskDetailIosView(
   val state by viewModel.uiState.collectAsState()
 
   if (state.taskNotFound) {
-    VStack { Text("Task not found.", modifier = Modifier.foregroundStyle(ShapeStyle.secondary)) }
+    IosEmptyState(
+      title = "Task not found",
+      description = "This task may have been deleted.",
+      symbol = SFSymbol.exclamationmarkTriangle,
+    )
     return
   }
 
@@ -807,13 +930,20 @@ private fun TaskDetailIosView(
     modifier =
       Modifier.navigationTitle("Task")
         .toolbarTitleDisplayMode(ToolbarTitleDisplayMode.inline)
-        .toolbarItem(ToolbarItemPlacement.confirmationAction) {
+        .toolbarItem(ToolbarItemPlacement.topBarTrailing) {
           if (state.isDirty) {
             Button(
               if (state.isSaving) "Saving…" else "Save",
               modifier = Modifier.disabled(state.title.isBlank() || state.isSaving),
             ) {
               viewModel.save(onSuccess = {})
+            }
+          }
+          if (state.availableActions.canRemoveDate) {
+            Menu("More", systemImage = SFSymbol.ellipsisCircle) {
+              Button("Remove due date", systemImage = SFSymbol.calendar) {
+                viewModel.removeDueDate()
+              }
             }
           }
         },
@@ -827,22 +957,32 @@ private fun TaskEditorIosForm(
   modifier: Modifier,
   onActionDone: () -> Unit = {},
 ) {
-  Form(modifier = modifier) {
+  Form(
+    modifier = modifier.scrollDismissesKeyboard(ScrollDismissesKeyboardMode.interactively),
+  ) {
     if (!state.isNew && (state.statusDisplay != null || state.availableActions.hasPrimaryActions)) {
       Section {
-        state.statusDisplay?.let { status ->
-          IosStatusDotRow(label = status.label, tone = status.tone)
+        VStack(
+          alignment = HorizontalAlignment.leading,
+          spacing = 12.0,
+          modifier =
+            Modifier.frame(maxWidth = Double.POSITIVE_INFINITY, alignment = Alignment.leading)
+              .listRowBackground { ColorView(Color.clear) }
+              .listRowInsets(EdgeInsets(top = 4.0, leading = 0.0, bottom = 4.0, trailing = 0.0)),
+        ) {
+          state.statusDisplay?.let { status ->
+            IosStatusDotRow(label = status.label, tone = status.tone)
+          }
+          IosTaskDetailActionBar(
+            actions = state.availableActions,
+            acting = state.isActing,
+            onComplete = { viewModel.complete(onDone = onActionDone) },
+            onDoToday = { viewModel.doToday() },
+            onSkip = { viewModel.skip(onDone = onActionDone) },
+            onSnoozeTomorrow = { viewModel.snoozeTomorrow(onDone = onActionDone) },
+            onSnoozeNextWeek = { viewModel.snoozeNextWeek(onDone = onActionDone) },
+          )
         }
-        IosTaskActionBar(
-          actions = state.availableActions,
-          acting = state.isActing,
-          onComplete = { viewModel.complete(onDone = onActionDone) },
-          onDoToday = { viewModel.doToday() },
-          onSkip = { viewModel.skip(onDone = onActionDone) },
-          onSnoozeTomorrow = { viewModel.snoozeTomorrow(onDone = onActionDone) },
-          onSnoozeNextWeek = { viewModel.snoozeNextWeek(onDone = onActionDone) },
-          onRemoveDate = { viewModel.removeDueDate() },
-        )
       }
     }
 
@@ -932,21 +1072,10 @@ private fun TaskEditorIosForm(
         is Schedule.Calendar -> {
           when (val pattern = s.pattern) {
             is CalendarPattern.Weekly -> {
-              HStack(spacing = 6.0) {
-                for (day in Weekday.entries) key(day) {
-                  val selected = day in pattern.weekdays
-                  Button(
-                    day.singleLetter,
-                    modifier =
-                      Modifier.buttonStyle(
-                        if (selected) PrimitiveButtonStyle.borderedProminent
-                        else PrimitiveButtonStyle.bordered,
-                      ),
-                  ) {
-                    viewModel.toggleWeekday(day)
-                  }
-                }
-              }
+              IosWeekdayPicker(
+                selectedDays = pattern.weekdays.toSet(),
+                onToggle = viewModel::toggleWeekday,
+              )
               Stepper(
                 if (pattern.everyNWeeks == 1) "Every week"
                 else "Every ${pattern.everyNWeeks} weeks",
@@ -993,6 +1122,7 @@ private fun TaskEditorIosForm(
             "Next: ${state.preview.upcomingDates.joinToString(" · ")}",
             modifier =
               Modifier.font(Font.caption)
+                .monospacedDigit()
                 .foregroundStyle(ShapeStyle.secondary)
                 .opacity(if (state.preview.isLoading && state.preview.isStale) 0.45 else 1.0),
           )
@@ -1001,9 +1131,14 @@ private fun TaskEditorIosForm(
     }
 
     if (!state.isNew) {
-      Section {
-        Toggle("Paused", isOn = state.paused, onIsOnChange = viewModel::setPaused)
-      }
+      Section(
+        content = {
+          Toggle("Paused", isOn = state.paused, onIsOnChange = viewModel::setPaused)
+        },
+        footer = {
+          Text("Hide from Today and Upcoming until resumed.")
+        },
+      )
 
       Section("History") {
         if (state.historyEvents.isEmpty()) {
@@ -1019,12 +1154,16 @@ private fun TaskEditorIosForm(
                 DateFormatting.humanizeEvent(ev.kind, actor),
                 modifier =
                   Modifier.font(Font.subheadline)
+                    .strikethrough(ev.undoneAt != null)
                     .foregroundStyle(if (ev.undoneAt != null) Color.secondary else Color.primary),
               )
               Spacer()
               Text(
                 DateFormatting.formatRelativeTime(ev.occurredAt),
-                modifier = Modifier.font(Font.caption).foregroundStyle(ShapeStyle.secondary),
+                modifier =
+                  Modifier.font(Font.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(ShapeStyle.secondary),
               )
             }
           }
@@ -1131,6 +1270,7 @@ private fun AddAwayIosSheet(settingsViewModel: SettingsViewModel, onDismiss: () 
       modifier =
         Modifier.navigationTitle("Add away period")
           .toolbarTitleDisplayMode(ToolbarTitleDisplayMode.inline)
+          .scrollDismissesKeyboard(ScrollDismissesKeyboardMode.interactively)
           .toolbarItem(ToolbarItemPlacement.cancellationAction) {
             Button("Cancel", action = onDismiss)
           }
@@ -1204,15 +1344,40 @@ private fun StewardIosView(
                   },
             ) {
               if (state.sessions.isEmpty()) {
-                Text(
-                  "No conversations yet.",
-                  modifier = Modifier.foregroundStyle(ShapeStyle.secondary),
-                )
+                Section {
+                  IosEmptyState(
+                    title = "No conversations yet",
+                    description = "Start a conversation with Steward to see history here.",
+                    symbol = SFSymbol.sparkles,
+                    modifier =
+                      Modifier.padding(Edge.Set.vertical, 24.0).listRowBackground {
+                        ColorView(Color.clear)
+                      },
+                  )
+                }
               } else {
                 for (s in state.sessions) key(s.id) {
-                  Button(action = { onSelectSession(s.id) }) {
-                    VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) {
-                      Text(s.title.ifBlank { "Conversation" })
+                  Button(
+                    action = { onSelectSession(s.id) },
+                    modifier = Modifier.buttonStyle(PrimitiveButtonStyle.plain),
+                  ) {
+                    VStack(
+                      alignment = HorizontalAlignment.leading,
+                      spacing = 2.0,
+                      modifier =
+                        Modifier.frame(
+                            maxWidth = Double.POSITIVE_INFINITY,
+                            alignment = Alignment.leading,
+                          )
+                          .contentShape(Rectangle()),
+                    ) {
+                      Text(
+                        s.title.ifBlank { "Conversation" },
+                        modifier =
+                          Modifier.font(
+                            if (s.id == state.selectedSessionId) Font.headline else Font.body,
+                          ),
+                      )
                       Text(
                         "${s.messageCount} messages · ${DateFormatting.formatRelativeTime(s.updatedAt)}",
                         modifier =
@@ -1233,33 +1398,36 @@ private fun StewardIosView(
         Spacer()
       }
       state.errorMessage != null -> {
-        Spacer()
-        VStack(spacing = 8.0) {
-          Text(state.errorMessage, modifier = Modifier.foregroundStyle(Color.red))
-          Button("Try again", action = onRefresh)
-        }
-        Spacer()
+        IosErrorState(
+          title = "Could not load Steward",
+          message = state.errorMessage,
+          onRetry = onRefresh,
+        )
       }
       state.status?.enabled == false -> {
-        Spacer()
-        VStack(spacing = 8.0, modifier = Modifier.padding()) {
-          Image(systemName = SFSymbol.sparkles, modifier = Modifier.font(Font.largeTitle))
-          Text("Steward is not enabled", modifier = Modifier.font(Font.headline))
-          Text(
-            "Configure an AI model on your Horologia server to use Steward.",
-            modifier = Modifier.font(Font.subheadline).foregroundStyle(ShapeStyle.secondary),
-          )
-        }
-        Spacer()
+        IosEmptyState(
+          title = "Steward is not enabled",
+          description = "Configure an AI model on your Horologia server to use Steward.",
+          symbol = SFSymbol.sparkles,
+        )
       }
       else -> {
         if (!state.hasMessages) {
-          ScrollView {
+          ScrollView(
+            modifier = Modifier.scrollDismissesKeyboard(ScrollDismissesKeyboardMode.interactively),
+          ) {
             VStack(
               alignment = HorizontalAlignment.leading,
               spacing = 12.0,
               modifier = Modifier.padding(),
             ) {
+              Image(
+                systemName = SFSymbol.sparkles,
+                modifier =
+                  Modifier.font(Font.largeTitle)
+                    .symbolRenderingMode(SymbolRenderingMode.hierarchical)
+                    .foregroundStyle(Color.accentColor),
+              )
               Text("Ask Steward", modifier = Modifier.font(Font.title2.bold()))
               Text(
                 "Plan schedules, adjust tasks, or review what's due.",
@@ -1267,17 +1435,28 @@ private fun StewardIosView(
               )
               for (starter in STEWARD_STARTERS) key(starter) {
                 Button(
-                  starter,
-                  modifier = Modifier.buttonStyle(PrimitiveButtonStyle.bordered),
+                  action = { onSend(starter) },
+                  modifier =
+                    Modifier.buttonStyle(PrimitiveButtonStyle.bordered)
+                      .controlSize(ControlSize.regular),
                 ) {
-                  onSend(starter)
+                  Text(
+                    starter,
+                    modifier =
+                      Modifier.frame(
+                        maxWidth = Double.POSITIVE_INFINITY,
+                        alignment = Alignment.leading,
+                      ),
+                  )
                 }
               }
             }
           }
         } else {
           val session = state.session
-          ScrollView {
+          ScrollView(
+            modifier = Modifier.scrollDismissesKeyboard(ScrollDismissesKeyboardMode.interactively),
+          ) {
             VStack(
               alignment = HorizontalAlignment.leading,
               spacing = 12.0,
@@ -1305,7 +1484,7 @@ private fun StewardIosView(
                             if (msg.role == "user") Color.accentColor.opacity(0.16)
                             else Color.secondary.opacity(0.12),
                           )
-                          .cornerRadius(14.0),
+                          .cornerRadius(16.0),
                     )
                   }
                 }
@@ -1327,9 +1506,9 @@ private fun StewardIosView(
                     alignment = HorizontalAlignment.leading,
                     spacing = 8.0,
                     modifier =
-                      Modifier.padding(12.0)
+                      Modifier.padding(14.0)
                         .background(Color.secondary.opacity(0.12))
-                        .cornerRadius(14.0),
+                        .cornerRadius(16.0),
                   ) {
                     HStack {
                       Text(proposal.title, modifier = Modifier.font(Font.headline))
@@ -1380,15 +1559,27 @@ private fun StewardIosView(
             "Message Steward…",
             text = state.draft,
             onTextChange = onDraftChange,
-            modifier = Modifier.textFieldStyle(TextFieldStyle.roundedBorder),
+            modifier =
+              Modifier.textFieldStyle(TextFieldStyle.roundedBorder).submitLabel(SubmitLabel.send),
           )
           if (state.isRunning) {
-            Button("Stop", systemImage = SFSymbol.stopCircleFill, action = onCancelRun)
+            Button(
+              "Stop",
+              systemImage = SFSymbol.stopCircleFill,
+              modifier =
+                Modifier.labelStyle(LabelStyle.iconOnly)
+                  .font(Font.title2)
+                  .foregroundStyle(Color.red),
+              action = onCancelRun,
+            )
           } else {
             Button(
               "Send",
               systemImage = SFSymbol.arrowUpCircleFill,
-              modifier = Modifier.disabled(state.draft.isBlank() || state.isSending),
+              modifier =
+                Modifier.labelStyle(LabelStyle.iconOnly)
+                  .font(Font.title2)
+                  .disabled(state.draft.isBlank() || state.isSending),
             ) {
               onSend(null)
             }
