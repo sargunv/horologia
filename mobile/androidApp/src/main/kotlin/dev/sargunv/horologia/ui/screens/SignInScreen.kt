@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -33,9 +31,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import dev.sargunv.horologia.R
 import dev.sargunv.horologia.platform.CustomTabsHelper
 import dev.sargunv.horologia.shared.viewmodel.AppViewModel
 import dev.sargunv.horologia.ui.designsystem.HorologiaLayout
@@ -66,10 +66,10 @@ fun SignInScreen(appViewModel: AppViewModel) {
       modifier = Modifier.fillMaxWidth().widthIn(max = HorologiaLayout.maxAuthCardWidth),
     ) {
       Icon(
-        imageVector = Icons.Outlined.Schedule,
+        painter = painterResource(R.drawable.ic_brand_mark),
         contentDescription = null,
         tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(56.dp),
       )
       Spacer(Modifier.height(HorologiaSpacing.md))
       Text(
