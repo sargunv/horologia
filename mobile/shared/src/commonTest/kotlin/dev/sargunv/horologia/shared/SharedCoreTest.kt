@@ -1,0 +1,242 @@
+package dev.sargunv.horologia.shared
+
+import dev.sargunv.horologia.shared.auth.Pkce
+import dev.sargunv.horologia.shared.date.DateFormatting
+import dev.sargunv.horologia.shared.model.*
+import dev.sargunv.horologia.shared.network.HorologiaApi
+import dev.sargunv.horologia.shared.network.HorologiaJson
+import dev.sargunv.horologia.shared.network.normalizeServerUrl
+import dev.sargunv.horologia.shared.repository.HorologiaRepository
+import dev.sargunv.horologia.shared.storage.PlatformInfo
+import dev.sargunv.horologia.shared.viewmodel.ScheduleMode
+import dev.sargunv.horologia.shared.viewmodel.ScopeFilter
+import dev.sargunv.horologia.shared.viewmodel.StatusTone
+import dev.sargunv.horologia.shared.viewmodel.TaskEditorViewModel
+import dev.sargunv.horologia.shared.viewmodel.TodayViewModel
+import dev.sargunv.horologia.shared.viewmodel.buildTaskStatusDisplay
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SharedCoreTest {
+
+  @Test
+  fun pkceMatchesRfc7636Vector() {
+    // RFC 7636 Appendix B test vector
+    val verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    val expectedChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    assertEquals(expectedChallenge, Pkce.codeChallengeS256(verifier))
+  }
+
+  @Test
+  fun pkceExtractsQueryParams() {
+    val url = "horologia://auth/callback?code=abc%20123&state=ok#frag"
+    assertEquals("abc 123", Pkce.extractQueryParam(url, "code"))
+    assertEquals("ok", Pkce.extractQueryParam(url, "state"))
+    assertNull(Pkce.extractQueryParam(url, "error"))
+  }
+
+  @Test
+  fun normalizeServerUrlAddsSchemeAndTrimsSlash() {
+    assertEquals(
+      "https://horologia.home.sargunv.dev",
+      normalizeServerUrl("horologia.home.sargunv.dev/"),
+    )
+    assertEquals("http://localhost:8080", normalizeServerUrl(" http://localhost:8080/// "))
+    assertEquals("", normalizeServerUrl("   "))
+  }
+
+  @Test
+  fun scheduleAndAgentMessagePolymorphismRoundTrips() {
+    val calendar =
+      Schedule.Calendar(
+        pattern =
+          CalendarPattern.Weekly(
+            everyNWeeks = 2,
+            weekdays = listOf(Weekday.MON, Weekday.FRI),
+          ),
+        missPolicy = MissPolicy.Sticky,
+      )
+    val encoded = HorologiaJson.encodeToString<Schedule>(calendar)
+    assertTrue(encoded.contains("\"kind\":\"calendar\""))
+    assertTrue(encoded.contains("\"kind\":\"weekly\""))
+    assertEquals(calendar, HorologiaJson.decodeFromString<Schedule>(encoded))
+
+    val onceNull = Schedule.Once(due = null)
+    val onceEncoded = HorologiaJson.encodeToString<Schedule>(onceNull)
+    assertEquals(onceNull, HorologiaJson.decodeFromString<Schedule>(onceEncoded))
+
+    val partJson =
+      """{"type":"tool_call","id":"t1","tool":"create_task","arguments":{},"status":"ok"}"""
+    val part = HorologiaJson.decodeFromString<AgentMessagePart>(partJson)
+    assertTrue(part is AgentMessagePart.ToolCall)
+    assertEquals("create_task", part.tool)
+  }
+
+  @Test
+  fun undatedAnytimeTaskNeverProducesBlankStatusLabel() {
+    val task =
+      sampleTask(
+        id = "asl-1",
+        title = "Practice ASL flashcards",
+        bucket = TaskStatusBucket.ANYTIME,
+        reason = "",
+        assigneeId = "u1",
+      )
+    val display = buildTaskStatusDisplay(task)
+    assertEquals("Anytime", display.label)
+    assertEquals(StatusTone.MUTED, display.tone)
+  }
+
+  @Test
+  fun todayViewModelDefaultsToMineScope() = runTest {
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    Dispatchers.setMain(dispatcher)
+    try {
+      val tasks =
+        listOf(
+          sampleTask("t1", "My task", TaskStatusBucket.DUE_TODAY, "Today", assigneeId = "u1"),
+          sampleTask("t2", "Partner task", TaskStatusBucket.DUE_TODAY, "Today", assigneeId = "u2"),
+        )
+      val api = mockApi(tasks = tasks, dispatcher = dispatcher)
+      val repo = HorologiaRepository(apiProvider = { api })
+      repo.refreshAll(showSpinner = true)
+
+      val vm = TodayViewModel(repo, MutableStateFlow("u1"))
+      advanceUntilIdle()
+
+      assertEquals(ScopeFilter.MINE, vm.uiState.value.scope)
+      val todayMine = vm.uiState.value.sections.first { it.key == "today" }.items
+      assertEquals(listOf("t1"), todayMine.map { it.id })
+
+      vm.setScope(ScopeFilter.EVERYONE)
+      advanceUntilIdle()
+      val todayAll = vm.uiState.value.sections.first { it.key == "today" }.items
+      assertEquals(listOf("t1", "t2"), todayAll.map { it.id })
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun scheduleEditorImmediatelyMarksPreviewLoadingAndUpdatesCleanly() = runTest {
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    Dispatchers.setMain(dispatcher)
+    try {
+      val api = mockApi(tasks = emptyList(), dispatcher = dispatcher)
+      val repo = HorologiaRepository(apiProvider = { api })
+      val vm = TaskEditorViewModel(repo, taskId = null, previewDebounceMs = 50L)
+
+      assertTrue(vm.uiState.value.preview.isLoading)
+      advanceUntilIdle()
+      assertFalse(vm.uiState.value.preview.isLoading)
+      assertEquals("Every 7 days after completion", vm.uiState.value.preview.summary)
+
+      vm.setScheduleMode(ScheduleMode.WEEKLY)
+      // Must mark loading immediately, before debounce elapses.
+      assertTrue(vm.uiState.value.preview.isLoading)
+      assertTrue(vm.uiState.value.preview.isStale)
+      advanceUntilIdle()
+      assertFalse(vm.uiState.value.preview.isLoading)
+      assertFalse(vm.uiState.value.preview.isStale)
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun plainDateFormattingWorks() {
+    assertEquals("Sat, Dec 5", DateFormatting.formatPlainDate("2026-12-05"))
+    assertEquals("Los Angeles", DateFormatting.formatTimeZoneDisplay("America/Los_Angeles"))
+  }
+
+  private fun sampleTask(
+    id: String,
+    title: String,
+    bucket: TaskStatusBucket,
+    reason: String,
+    assigneeId: String?,
+  ): TaskWithProjection =
+    TaskWithProjection(
+      id = id,
+      slug = id,
+      title = title,
+      schedule = Schedule.Once(due = null),
+      createdAt = "2026-12-01T00:00:00Z",
+      updatedAt = "2026-12-01T00:00:00Z",
+      projection =
+        TaskProjection(
+          bucket = bucket,
+          effectiveAssigneeId = assigneeId,
+          reason = reason,
+        ),
+    )
+
+  private fun mockApi(
+    tasks: List<TaskWithProjection>,
+    dispatcher: CoroutineDispatcher,
+  ): HorologiaApi {
+    val config =
+      MockEngineConfig().apply {
+        this.dispatcher = dispatcher
+        addHandler { req ->
+          val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
+          when (req.url.encodedPath) {
+            "/api/v1/tasks" ->
+              respond(HorologiaJson.encodeToString(tasks), HttpStatusCode.OK, jsonHeaders)
+            "/api/v1/areas" -> respond("[]", HttpStatusCode.OK, jsonHeaders)
+            "/api/v1/users" -> respond("[]", HttpStatusCode.OK, jsonHeaders)
+            "/api/v1/household" ->
+              respond(
+                """{"name":"Home","timezone":"America/Los_Angeles"}""",
+                HttpStatusCode.OK,
+                jsonHeaders,
+              )
+            "/api/v1/away-periods" -> respond("[]", HttpStatusCode.OK, jsonHeaders)
+            "/api/v1/widget" ->
+              respond(
+                """{"generatedAt":"2026-12-05T00:00:00Z","overdueCount":0,"dueTodayCount":0,"items":[]}""",
+                HttpStatusCode.OK,
+                jsonHeaders,
+              )
+            "/api/v1/schedules/preview" ->
+              respond(
+                """{"summary":"Every 7 days after completion","upcoming":[{"date":"2026-12-12","label":"Sat, Dec 12"}]}""",
+                HttpStatusCode.OK,
+                jsonHeaders,
+              )
+            else ->
+              respond(
+                """{"error":"Not found","code":"not_found"}""",
+                HttpStatusCode.NotFound,
+                jsonHeaders,
+              )
+          }
+        }
+      }
+    return HorologiaApi(
+      serverUrl = "https://horologia.example.com",
+      token = "test-token",
+      platformInfo = PlatformInfo("jvm", "0.4.2", "Test"),
+      engine = MockEngine(config),
+    )
+  }
+}

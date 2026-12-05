@@ -18,9 +18,9 @@ const STORAGE_KEY = "horologia-person-filter";
 
 function readStored(): PersonFilter {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) ?? "all";
+    return window.localStorage.getItem(STORAGE_KEY) ?? "me";
   } catch {
-    return "all";
+    return "me";
   }
 }
 

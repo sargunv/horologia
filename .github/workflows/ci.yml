@@ -28,11 +28,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
+      - uses: gradle/actions/setup-gradle@v6
       - run: pnpm install --frozen-lockfile
       - run: mise run api-gen
       - run: mise run test
       - run: pnpm --filter @horologia/web run build
-      - run: pnpm --filter @horologia/mobile run typecheck
+      - name: Mobile KMP tests & Android compile
+        working-directory: mobile
+        run: ./gradlew :shared:jvmTest :androidApp:compileDebugKotlin
 
   # Replaces the floating nightly release with this commit's build.
   nightly:

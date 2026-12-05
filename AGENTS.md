@@ -15,11 +15,11 @@ embedded Starlark automation, a React web UI, and native iOS/Android apps.
   serving
 - `crates/horoctl/` — CLI for health, tasks, rule validation, and offline
   simulation
-- `packages/api-client/` — Generated TypeScript OpenAPI client shared by web and
-  mobile
+- `packages/api-client/` — Generated TypeScript OpenAPI client for web
 - `web/` — React 19 + Vite (`vite-plus`) + Tailwind v4 + unstyled Radix UI SPA
-- `mobile/` — Expo (React Native + SwiftUI + Jetpack Compose Material 3 + native
-  Home Screen widgets)
+- `mobile/` — Kotlin Multiplatform shared core & ViewModels (`:shared`), pure
+  Jetpack Compose Material 3 Expressive + Navigation 3 + Glance Android app
+  (`:androidApp`), and `ComposeSwiftUI` + WidgetKit iOS app (`iosApp/`)
 - `docs/vision.md` — Architecture and product design spec
 
 ## Dev tool commands

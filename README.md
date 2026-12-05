@@ -18,11 +18,11 @@ cleaning apps:
   live in pure, sandboxed Starlark scripts that can be simulated before enabling
   and authored in plain English via a built-in agent, with immutable revision
   history in SQLite.
-- **Web + native-feeling iOS & Android mobile apps.** A calm React + Tailwind
-  v4 + Radix UI web app paired with an Expo mobile app rendering real SwiftUI
-  (iOS), Jetpack Compose Material 3 (Android), and native Home Screen
-  widgets—all sharing one TypeSpec-generated API client against a single static
-  Rust + SQLite binary.
+- **Web + native iOS & Android apps.** A calm React + Tailwind v4 + Radix UI web
+  app paired with Kotlin Multiplatform shared ViewModels driving pure Jetpack
+  Compose Material 3 Expressive + Glance on Android and SwiftUI (via
+  ComposeSwiftUI) + WidgetKit on iOS against a single static Rust + SQLite
+  binary.
 
 ## Download (Android)
 

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Archive, sign, and upload an iOS build of Horologia to App Store Connect (TestFlight).
 
-Modeled on sargunv/stringline's release script: uses App Store Connect API key
-authentication (`-allowProvisioningUpdates`) with automatic signing so both the
-main app (`dev.sargunv.horologia`) and WidgetKit extension
-(`dev.sargunv.horologia.widgets`) share the App Group and version metadata.
+Uses App Store Connect API key authentication (`-allowProvisioningUpdates`) with
+automatic signing so both the main app (`dev.sargunv.horologia`) and WidgetKit
+extension (`dev.sargunv.horologia.widgets`) share the App Group and version
+metadata.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import plistlib
 import re
@@ -22,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MOBILE = ROOT / "mobile"
+IOS_APP = MOBILE / "iosApp"
 
 
 REDACTED_FLAGS = {
@@ -115,8 +115,15 @@ def resolve_version(explicit: str | None) -> str:
             )
             version = tag.removeprefix("ios-v")
         except subprocess.CalledProcessError:
-            app_json = json.loads((MOBILE / "app.json").read_text())
-            version = app_json["expo"]["version"]
+            yml = (IOS_APP / "project.yml").read_text()
+            m = re.search(
+                r'MARKETING_VERSION:\s*"?([0-9]+\.[0-9]+\.[0-9]+)"?', yml
+            )
+            if not m:
+                raise SystemExit(
+                    "Could not find MARKETING_VERSION in mobile/iosApp/project.yml"
+                )
+            version = m.group(1)
 
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise SystemExit(
@@ -139,7 +146,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--version",
-        help="Marketing version (MAJOR.MINOR.PATCH); defaults to ios-v* tag or mobile/app.json",
+        help="Marketing version (MAJOR.MINOR.PATCH); defaults to ios-v* tag or mobile/iosApp/project.yml",
     )
     parser.add_argument(
         "--build-number",
@@ -171,24 +178,10 @@ def main() -> None:
         f"Preparing Horologia iOS {version} ({build_number}) [dry_run={args.dry_run}]"
     )
 
-    # Keep generated OpenAPI client up to date before Metro bundles release JS.
-    run(["mise", "run", "api-gen"], cwd=ROOT)
-
-    build_env = os.environ.copy()
-    build_env.update(
-        {
-            "HOROLOGIA_VERSION_NAME": version,
-            "HOROLOGIA_BUILD_NUMBER": build_number,
-            "HOROLOGIA_APPLE_TEAM_ID": team_id,
-            "EXPO_NO_GIT_STATUS": "1",
-        }
-    )
-
-    run(
-        ["pnpm", "exec", "expo", "prebuild", "--platform", "ios", "--clean"],
-        cwd=MOBILE,
-        env=build_env,
-    )
+    # Sync ComposeSwiftUI renderer Swift files before generating the Xcode project.
+    run(["./gradlew", ":shared:syncComposeSwiftUIRenderer"], cwd=MOBILE)
+    if shutil.which("xcodegen"):
+        run(["xcodegen", "generate"], cwd=IOS_APP)
 
     with tempfile.TemporaryDirectory(
         prefix="horologia-ios-secrets."
@@ -228,8 +221,8 @@ def main() -> None:
             [
                 "xcodebuild",
                 "archive",
-                "-workspace",
-                str(MOBILE / "ios" / "Horologia.xcworkspace"),
+                "-project",
+                str(IOS_APP / "Horologia.xcodeproj"),
                 "-scheme",
                 "Horologia",
                 "-configuration",
@@ -240,10 +233,11 @@ def main() -> None:
                 str(archive_path),
                 *auth_flags,
                 f"DEVELOPMENT_TEAM={team_id}",
+                f"MARKETING_VERSION={version}",
+                f"CURRENT_PROJECT_VERSION={build_number}",
                 "CODE_SIGN_STYLE=Automatic",
             ],
-            cwd=MOBILE / "ios",
-            env=build_env,
+            cwd=IOS_APP,
             redact_values=redact,
         )
 
@@ -277,8 +271,7 @@ def main() -> None:
                 str(export_path),
                 *auth_flags,
             ],
-            cwd=MOBILE / "ios",
-            env=build_env,
+            cwd=IOS_APP,
             redact_values=redact,
         )
 

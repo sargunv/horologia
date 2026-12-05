@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Horologia</string>
+  <string name="widget_name">Horologia Due</string>
+  <string name="widget_description">Overdue and due-today tasks.</string>
+</resources>

@@ -27,6 +27,10 @@ run = "hk fix --all"
 [tasks.test]
 run = "cargo test --workspace"
 
+[tasks."test:mobile"]
+description = "Run shared KMP unit tests and verify Android compilation"
+run = "cd mobile && ./gradlew :shared:jvmTest :androidApp:compileDebugKotlin"
+
 [tasks.api-gen]
 run = "pnpm --filter @horologia/api run build && pnpm --filter @horologia/api-client run gen"
 
@@ -43,9 +47,8 @@ fnox get HOROLOGIA_KEYSTORE_BASE64 | base64 -d > "$d/release.keystore"
 HOROLOGIA_VERSION_NAME="${HOROLOGIA_VERSION_NAME:-$(git describe --tags --exact-match --match 'android-v*' 2>/dev/null | sed 's/^android-v//' || echo "nightly-$(git rev-parse --short HEAD)")}"
 HOROLOGIA_VERSION_CODE="${HOROLOGIA_VERSION_CODE:-$(git rev-list --count HEAD)}"
 export HOROLOGIA_VERSION_NAME HOROLOGIA_VERSION_CODE
-(cd mobile && pnpm exec expo prebuild --platform android --clean --no-install)
-HOROLOGIA_KEYSTORE="$d/release.keystore" fnox exec --only 'HOROLOGIA_*' -- bash -c 'cd mobile/android && ./gradlew --no-configuration-cache assembleRelease'
-echo "$PWD/mobile/android/app/build/outputs/apk/release/app-release.apk"
+HOROLOGIA_KEYSTORE="$d/release.keystore" fnox exec --only 'HOROLOGIA_*' -- bash -c 'cd mobile && ./gradlew --no-configuration-cache :androidApp:assembleRelease'
+echo "$PWD/mobile/androidApp/build/outputs/apk/release/androidApp-release.apk"
 '''
 
 [tasks."release:ios"]

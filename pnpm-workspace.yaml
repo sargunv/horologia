@@ -2,4 +2,3 @@ packages:
   - "api"
   - "packages/*"
   - "web"
-  - "mobile"
