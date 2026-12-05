@@ -1135,6 +1135,7 @@ private fun TaskEditorIosForm(
         content = {
           Toggle("Paused", isOn = state.paused, onIsOnChange = viewModel::setPaused)
         },
+        header = { EmptyView() },
         footer = {
           Text("Hide from Today and Upcoming until resumed.")
         },
