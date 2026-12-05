@@ -6,14 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -48,11 +44,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import dev.sargunv.horologia.platform.CustomTabsHelper
 import dev.sargunv.horologia.shared.date.DateFormatting
 import dev.sargunv.horologia.shared.viewmodel.SettingsViewModel
+import dev.sargunv.horologia.ui.designsystem.HorologiaKeyValueRow
+import dev.sargunv.horologia.ui.designsystem.HorologiaScreenColumn
+import dev.sargunv.horologia.ui.designsystem.HorologiaSection
+import dev.sargunv.horologia.ui.designsystem.HorologiaSpacing
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -82,82 +80,74 @@ fun SettingsScreen(
       )
     },
   ) { innerPadding ->
-    Column(
-      verticalArrangement = Arrangement.spacedBy(20.dp),
-      modifier =
-        Modifier.fillMaxSize()
-          .padding(innerPadding)
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 16.dp, vertical = 12.dp),
+    HorologiaScreenColumn(
+      verticalSpacing = HorologiaSpacing.xl,
+      modifier = Modifier.padding(innerPadding),
     ) {
-      SectionBlock(title = "Account") {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          KeyValueRow("Signed in", state.userDisplayName)
+      HorologiaSection(title = "Account") {
+        HorologiaKeyValueRow("Signed in", state.userDisplayName)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        HorologiaKeyValueRow("Household", state.householdName)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        HorologiaKeyValueRow("Time zone", state.timeZoneDisplay)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        HorologiaKeyValueRow("Server", state.serverHostDisplay)
+        if (state.webSettingsUrl.isNotEmpty()) {
           HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-          KeyValueRow("Household", state.householdName)
-          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-          KeyValueRow("Time zone", state.timeZoneDisplay)
-          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-          KeyValueRow("Server", state.serverHostDisplay)
-          if (state.webSettingsUrl.isNotEmpty()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            FilledTonalButton(
-              onClick = { CustomTabsHelper.openUrl(context, state.webSettingsUrl) },
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
-              Spacer(Modifier.size(8.dp))
-              Text("Manage household & members on web")
-            }
+          FilledTonalButton(
+            onClick = { CustomTabsHelper.openUrl(context, state.webSettingsUrl) },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
+            Spacer(Modifier.size(HorologiaSpacing.sm))
+            Text("Manage household & members on web")
           }
         }
       }
 
-      SectionBlock(title = "Away periods") {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          if (state.awayPeriods.isEmpty()) {
-            Text(
-              text = "No trips scheduled.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          } else {
-            state.awayPeriods.forEachIndexed { idx, period ->
-              if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = period.label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                  Text(
-                    text =
-                      "${DateFormatting.formatPlainDate(period.startDate)} – ${DateFormatting.formatPlainDate(period.endDate)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-                IconButton(onClick = { settingsViewModel.deleteAwayPeriod(period.id) }) {
-                  Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = "Delete ${period.label}",
-                    tint = MaterialTheme.colorScheme.error,
-                  )
-                }
+      HorologiaSection(title = "Away periods") {
+        if (state.awayPeriods.isEmpty()) {
+          Text(
+            text = "No trips scheduled.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        } else {
+          state.awayPeriods.forEachIndexed { idx, period ->
+            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = period.label,
+                  style = MaterialTheme.typography.bodyLarge,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text =
+                    "${DateFormatting.formatPlainDate(period.startDate)} – ${DateFormatting.formatPlainDate(period.endDate)}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              IconButton(onClick = { settingsViewModel.deleteAwayPeriod(period.id) }) {
+                Icon(
+                  imageVector = Icons.Outlined.DeleteOutline,
+                  contentDescription = "Delete ${period.label}",
+                  tint = MaterialTheme.colorScheme.error,
+                )
               }
             }
           }
-          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-          FilledTonalButton(onClick = onAddAway, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Outlined.FlightTakeoff, contentDescription = null)
-            Spacer(Modifier.size(8.dp))
-            Text("Add away period")
-          }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        FilledTonalButton(onClick = onAddAway, modifier = Modifier.fillMaxWidth()) {
+          Icon(Icons.Outlined.FlightTakeoff, contentDescription = null)
+          Spacer(Modifier.size(HorologiaSpacing.sm))
+          Text("Add away period")
         }
       }
 
@@ -173,7 +163,7 @@ fun SettingsScreen(
         Text("Sign out")
       }
 
-      Spacer(Modifier.height(16.dp))
+      Spacer(Modifier.height(HorologiaSpacing.lg))
     }
   }
 
@@ -195,24 +185,6 @@ fun SettingsScreen(
       dismissButton = {
         TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") }
       },
-    )
-  }
-}
-
-@Composable
-private fun KeyValueRow(label: String, value: String) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.SpaceBetween,
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Text(text = label, style = MaterialTheme.typography.bodyMedium)
-    Text(
-      text = value,
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
     )
   }
 }
@@ -242,34 +214,25 @@ fun AddAwayScreen(settingsViewModel: SettingsViewModel, onBack: () -> Unit) {
       )
     },
   ) { innerPadding ->
-    Column(
-      verticalArrangement = Arrangement.spacedBy(16.dp),
-      modifier =
-        Modifier.fillMaxSize()
-          .padding(innerPadding)
-          .imePadding()
-          .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-      SectionBlock(title = "Trip") {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-          OutlinedTextField(
-            value = form.label,
-            onValueChange = settingsViewModel::setAwayLabel,
-            label = { Text("Label") },
-            placeholder = { Text("e.g., Weekend in Bend") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+    HorologiaScreenColumn(modifier = Modifier.padding(innerPadding)) {
+      HorologiaSection(title = "Trip") {
+        OutlinedTextField(
+          value = form.label,
+          onValueChange = settingsViewModel::setAwayLabel,
+          label = { Text("Label") },
+          placeholder = { Text("e.g., Weekend in Bend") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedButton(
+          onClick = { rangePickerOpen = true },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(Icons.Outlined.DateRange, contentDescription = null)
+          Spacer(Modifier.size(HorologiaSpacing.sm))
+          Text(
+            "${DateFormatting.formatPlainDate(form.startDate)} – ${DateFormatting.formatPlainDate(form.endDate)}",
           )
-          OutlinedButton(
-            onClick = { rangePickerOpen = true },
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Icon(Icons.Outlined.DateRange, contentDescription = null)
-            Spacer(Modifier.size(8.dp))
-            Text(
-              "${DateFormatting.formatPlainDate(form.startDate)} – ${DateFormatting.formatPlainDate(form.endDate)}",
-            )
-          }
         }
       }
     }

@@ -13,6 +13,7 @@ import dev.sargunv.horologia.shared.viewmodel.ScopeFilter
 import dev.sargunv.horologia.shared.viewmodel.StatusTone
 import dev.sargunv.horologia.shared.viewmodel.TaskEditorViewModel
 import dev.sargunv.horologia.shared.viewmodel.TodayViewModel
+import dev.sargunv.horologia.shared.viewmodel.availableActionsFor
 import dev.sargunv.horologia.shared.viewmodel.buildTaskStatusDisplay
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
@@ -163,6 +164,67 @@ class SharedCoreTest {
   }
 
   @Test
+  fun availableActionsRespectScheduleArchetype() {
+    val anytime =
+      sampleTask(
+        id = "any-1",
+        title = "middle school",
+        bucket = TaskStatusBucket.ANYTIME,
+        reason = "",
+        assigneeId = null,
+        schedule = Schedule.Once(due = null),
+      )
+    val anytimeActions = availableActionsFor(anytime, today = "2026-12-05")
+    assertTrue(anytimeActions.canComplete)
+    assertTrue(anytimeActions.canDoToday)
+    assertFalse(anytimeActions.canSnooze)
+    assertFalse(anytimeActions.canSkip)
+    assertFalse(anytimeActions.canRemoveDate)
+
+    val datedFuture =
+      anytime.copy(
+        schedule = Schedule.Once(due = "2026-12-08"),
+        projection = anytime.projection.copy(bucket = TaskStatusBucket.UPCOMING),
+      )
+    val datedFutureActions = availableActionsFor(datedFuture, today = "2026-12-05")
+    assertTrue(datedFutureActions.canComplete)
+    assertTrue(datedFutureActions.canDoToday)
+    assertTrue(datedFutureActions.canSnooze)
+    assertTrue(datedFutureActions.canRemoveDate)
+    assertFalse(datedFutureActions.canSkip)
+
+    val datedToday =
+      anytime.copy(
+        schedule = Schedule.Once(due = "2026-12-05"),
+        projection = anytime.projection.copy(bucket = TaskStatusBucket.DUE_TODAY),
+      )
+    val datedTodayActions = availableActionsFor(datedToday, today = "2026-12-05")
+    assertTrue(datedTodayActions.canComplete)
+    assertFalse(datedTodayActions.canDoToday)
+    assertTrue(datedTodayActions.canSnooze)
+    assertTrue(datedTodayActions.canRemoveDate)
+    assertFalse(datedTodayActions.canSkip)
+
+    val recurring =
+      anytime.copy(
+        schedule = Schedule.AfterCompletion(CalendarDuration(7, DurationUnit.DAYS)),
+        projection = anytime.projection.copy(bucket = TaskStatusBucket.DUE_TODAY),
+      )
+    val recurringActions = availableActionsFor(recurring, today = "2026-12-05")
+    assertTrue(recurringActions.canComplete)
+    assertFalse(recurringActions.canDoToday)
+    assertTrue(recurringActions.canSnooze)
+    assertTrue(recurringActions.canSkip)
+    assertFalse(recurringActions.canRemoveDate)
+
+    val completed =
+      recurring.copy(projection = recurring.projection.copy(bucket = TaskStatusBucket.COMPLETED))
+    val completedActions = availableActionsFor(completed, today = "2026-12-05")
+    assertFalse(completedActions.hasPrimaryActions)
+    assertFalse(completedActions.hasOverflowActions)
+  }
+
+  @Test
   fun plainDateFormattingWorks() {
     assertEquals("Sat, Dec 5", DateFormatting.formatPlainDate("2026-12-05"))
     assertEquals("Los Angeles", DateFormatting.formatTimeZoneDisplay("America/Los_Angeles"))
@@ -174,12 +236,13 @@ class SharedCoreTest {
     bucket: TaskStatusBucket,
     reason: String,
     assigneeId: String?,
+    schedule: Schedule = Schedule.Once(due = null),
   ): TaskWithProjection =
     TaskWithProjection(
       id = id,
       slug = id,
       title = title,
-      schedule = Schedule.Once(due = null),
+      schedule = schedule,
       createdAt = "2026-12-01T00:00:00Z",
       updatedAt = "2026-12-01T00:00:00Z",
       projection =

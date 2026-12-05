@@ -52,6 +52,7 @@ data class TaskEditorUiState(
   val schedule: Schedule =
     Schedule.AfterCompletion(CalendarDuration(count = 7, unit = DurationUnit.DAYS)),
   val statusDisplay: TaskStatusDisplay? = null,
+  val availableActions: TaskAvailableActions = TaskAvailableActions(),
   val isDirty: Boolean = false,
   val isSaving: Boolean = false,
   val isActing: Boolean = false,
@@ -109,6 +110,7 @@ class TaskEditorViewModel(
             paused = existing.paused,
             schedule = existing.schedule,
             statusDisplay = buildTaskStatusDisplay(existing),
+            availableActions = availableActionsFor(existing),
             areas = areas,
             userMap = userMap,
             isDirty = false,
@@ -134,6 +136,7 @@ class TaskEditorViewModel(
             areas = latest.areas.sortedBy { it.sortOrder },
             userMap = latest.users.associate { it.id to it.displayName },
             statusDisplay = updatedTask?.let(::buildTaskStatusDisplay) ?: cur.statusDisplay,
+            availableActions = updatedTask?.let(::availableActionsFor) ?: cur.availableActions,
           )
         }
       }
@@ -353,6 +356,7 @@ class TaskEditorViewModel(
               paused = updated.paused,
               schedule = updated.schedule,
               statusDisplay = buildTaskStatusDisplay(updated),
+              availableActions = availableActionsFor(updated),
               isDirty = false,
               isSaving = false,
             )
@@ -422,6 +426,76 @@ class TaskEditorViewModel(
       try {
         repository.snoozeTask(id, until)
         repository.showToast("Snoozed until $label")
+        onDone()
+      } catch (err: Throwable) {
+        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
+      } finally {
+        _uiState.update { it.copy(isActing = false) }
+      }
+    }
+  }
+
+  fun doToday(onDone: () -> Unit = {}) {
+    updateOnceSchedule(
+      nextDue = DateFormatting.todayLocalDateString(),
+      toastTitle = "Moved to today",
+      onDone = onDone,
+    )
+  }
+
+  fun removeDueDate(onDone: () -> Unit = {}) {
+    updateOnceSchedule(
+      nextDue = null,
+      toastTitle = "Moved to Anytime",
+      onDone = onDone,
+    )
+  }
+
+  private fun updateOnceSchedule(nextDue: String?, toastTitle: String, onDone: () -> Unit) {
+    val id = _uiState.value.taskId ?: return
+    val previousSchedule = originalTask?.schedule
+    val nextSchedule = Schedule.Once(due = nextDue)
+    viewModelScope.launch {
+      _uiState.update { it.copy(isActing = true) }
+      try {
+        val updated = repository.updateTask(id, TaskUpdate(schedule = nextSchedule))
+        originalTask = updated
+        _uiState.update {
+          it.copy(
+            schedule = updated.schedule,
+            statusDisplay = buildTaskStatusDisplay(updated),
+            availableActions = availableActionsFor(updated),
+            isDirty =
+              it.title.trim() != updated.title ||
+                it.notes != updated.notes ||
+                it.areaId != updated.areaId ||
+                it.paused != updated.paused,
+          )
+        }
+        requestPreview(updated.schedule, immediate = true)
+        repository.showToast(
+          title = toastTitle,
+          actionLabel = if (previousSchedule != null) "Undo" else null,
+          onAction =
+            previousSchedule?.let { prev ->
+              {
+                viewModelScope.launch {
+                  runCatching { repository.updateTask(id, TaskUpdate(schedule = prev)) }
+                    .onSuccess { restored ->
+                      originalTask = restored
+                      _uiState.update { cur ->
+                        cur.copy(
+                          schedule = restored.schedule,
+                          statusDisplay = buildTaskStatusDisplay(restored),
+                          availableActions = availableActionsFor(restored),
+                        )
+                      }
+                      requestPreview(restored.schedule, immediate = true)
+                    }
+                }
+              }
+            },
+        )
         onDone()
       } catch (err: Throwable) {
         repository.showToast(err.userMessage(), tone = ToastTone.ERROR)

@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.sargunv.horologia.shared.date.DateFormatting
 import dev.sargunv.horologia.shared.model.AwayPeriod
+import dev.sargunv.horologia.shared.model.Schedule
 import dev.sargunv.horologia.shared.model.TaskStatusBucket
+import dev.sargunv.horologia.shared.model.TaskUpdate
 import dev.sargunv.horologia.shared.model.TaskWithProjection
 import dev.sargunv.horologia.shared.network.userMessage
 import dev.sargunv.horologia.shared.repository.HorologiaRepository
@@ -135,6 +137,36 @@ class TodayViewModel(
 
   fun snoozeNextWeek(item: TaskWithProjection) =
     snoozeTask(item, DateFormatting.nextWeekMorningIso(), "next week")
+
+  fun doTodayTask(item: TaskWithProjection) =
+    updateOnceDue(item, DateFormatting.todayLocalDateString(), "Moved \"${item.title}\" to today")
+
+  fun removeTaskDate(item: TaskWithProjection) =
+    updateOnceDue(item, null, "Moved \"${item.title}\" to Anytime")
+
+  private fun updateOnceDue(item: TaskWithProjection, due: String?, toastTitle: String) {
+    val previous = item.schedule
+    viewModelScope.launch {
+      try {
+        repository.updateTask(item.id, TaskUpdate(schedule = Schedule.Once(due = due)))
+        repository.showToast(
+          title = toastTitle,
+          actionLabel = "Undo",
+          onAction = {
+            viewModelScope.launch {
+              try {
+                repository.updateTask(item.id, TaskUpdate(schedule = previous))
+              } catch (err: Throwable) {
+                repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
+              }
+            }
+          },
+        )
+      } catch (err: Throwable) {
+        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
+      }
+    }
+  }
 
   private fun snoozeTask(item: TaskWithProjection, until: String, label: String) {
     viewModelScope.launch {

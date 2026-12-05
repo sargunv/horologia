@@ -12,10 +12,7 @@ import dev.nucleusframework.composeswiftui.*
 import dev.sargunv.horologia.shared.date.DateFormatting
 import dev.sargunv.horologia.shared.model.*
 import dev.sargunv.horologia.shared.repository.HorologiaRepository
-import dev.sargunv.horologia.shared.repository.ToastMessage
-import dev.sargunv.horologia.shared.repository.ToastTone
 import dev.sargunv.horologia.shared.viewmodel.*
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -93,39 +90,6 @@ private fun HorologiaIosRoot(appViewModel: AppViewModel) {
         toast = currentToast,
         onDismiss = { appViewModel.dismissToast(currentToast.id) },
       )
-    }
-  }
-}
-
-@Composable
-private fun IosToastBanner(toast: ToastMessage, onDismiss: () -> Unit) {
-  LaunchedEffect(toast.id) {
-    delay(if (toast.actionLabel != null) 4_500L else 2_500L)
-    onDismiss()
-  }
-  HStack(
-    spacing = 12.0,
-    modifier =
-      Modifier.padding(EdgeInsets(top = 12.0, leading = 16.0, bottom = 12.0, trailing = 16.0))
-        .background(
-          if (toast.tone == ToastTone.ERROR) Color.red.opacity(0.92) else Color.black.opacity(0.86),
-        )
-        .cornerRadius(14.0)
-        .padding(EdgeInsets(top = 12.0, leading = 16.0, bottom = 12.0, trailing = 16.0)),
-  ) {
-    Text(
-      toast.title,
-      modifier = Modifier.font(Font.subheadline).foregroundStyle(Color.white),
-    )
-    toast.actionLabel?.let { label ->
-      Spacer()
-      Button(
-        label,
-        modifier = Modifier.font(Font.subheadline.bold()).foregroundStyle(Color.yellow),
-      ) {
-        toast.onAction?.invoke()
-        onDismiss()
-      }
     }
   }
 }
@@ -298,6 +262,8 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
           onRefresh = { todayViewModel.refresh() },
           onOpenTask = { id -> todayPath = todayPath + IosRoute.TaskDetail(id) },
           onComplete = todayViewModel::completeTask,
+          onDoToday = todayViewModel::doTodayTask,
+          onRemoveDate = todayViewModel::removeTaskDate,
           onSkip = todayViewModel::skipTask,
           onSnoozeTomorrow = todayViewModel::snoozeTomorrow,
           onSnoozeNextWeek = todayViewModel::snoozeNextWeek,
@@ -358,6 +324,8 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
           onRefresh = { upcomingViewModel.refresh() },
           onOpenTask = { id -> upcomingPath = upcomingPath + IosRoute.TaskDetail(id) },
           onComplete = upcomingViewModel::completeTask,
+          onDoToday = upcomingViewModel::doTodayTask,
+          onRemoveDate = upcomingViewModel::removeTaskDate,
           onSkip = upcomingViewModel::skipTask,
           onSnoozeTomorrow = upcomingViewModel::snoozeTomorrow,
           onSnoozeNextWeek = upcomingViewModel::snoozeNextWeek,
@@ -467,6 +435,8 @@ private fun IosRouteDestination(
         onRefresh = { areasViewModel.refresh() },
         onOpenTask = onPushTask,
         onComplete = areasViewModel::completeTask,
+        onDoToday = areasViewModel::doTodayTask,
+        onRemoveDate = areasViewModel::removeTaskDate,
         onSkip = areasViewModel::skipTask,
         onSnoozeTomorrow = areasViewModel::snoozeTomorrow,
         onSnoozeNextWeek = areasViewModel::snoozeNextWeek,
@@ -499,6 +469,8 @@ private fun <T : Any> TaskListIosView(
   onRefresh: () -> Unit,
   onOpenTask: (String) -> Unit,
   onComplete: (TaskWithProjection) -> Unit,
+  onDoToday: (TaskWithProjection) -> Unit,
+  onRemoveDate: (TaskWithProjection) -> Unit,
   onSkip: (TaskWithProjection) -> Unit,
   onSnoozeTomorrow: (TaskWithProjection) -> Unit,
   onSnoozeNextWeek: (TaskWithProjection) -> Unit,
@@ -551,42 +523,24 @@ private fun <T : Any> TaskListIosView(
 
     when {
       isLoading -> {
-        Section {
-          HStack {
-            Spacer()
-            ProgressView()
-            Spacer()
-          }
-        }
+        Section { IosLoadingRow() }
       }
       errorMessage != null && !hasItems -> {
         Section {
-          VStack(spacing = 8.0) {
-            Text(
-              "Could not reach Horologia",
-              modifier = Modifier.font(Font.headline).foregroundStyle(Color.red),
-            )
-            Text(
-              errorMessage,
-              modifier = Modifier.font(Font.subheadline).foregroundStyle(ShapeStyle.secondary),
-            )
-            Button("Try again", action = onRefresh)
-          }
+          IosErrorBlock(
+            title = "Could not reach Horologia",
+            message = errorMessage,
+            onRetry = onRefresh,
+          )
         }
       }
       !hasItems -> {
         Section {
-          VStack(spacing = 8.0, modifier = Modifier.padding(Edge.Set.vertical, 24.0)) {
-            Image(
-              systemName = emptySymbol,
-              modifier = Modifier.font(Font.largeTitle).foregroundStyle(ShapeStyle.secondary),
-            )
-            Text(emptyTitle, modifier = Modifier.font(Font.headline))
-            Text(
-              emptyDescription,
-              modifier = Modifier.font(Font.subheadline).foregroundStyle(ShapeStyle.secondary),
-            )
-          }
+          IosEmptyBlock(
+            title = emptyTitle,
+            description = emptyDescription,
+            symbol = emptySymbol,
+          )
         }
       }
       else -> {
@@ -601,6 +555,8 @@ private fun <T : Any> TaskListIosView(
                   isCompleting = completingTaskId == item.id,
                   onOpen = { onOpenTask(item.id) },
                   onComplete = { onComplete(item) },
+                  onDoToday = { onDoToday(item) },
+                  onRemoveDate = { onRemoveDate(item) },
                   onSkip = { onSkip(item) },
                   onSnoozeTomorrow = { onSnoozeTomorrow(item) },
                   onSnoozeNextWeek = { onSnoozeNextWeek(item) },
@@ -611,14 +567,7 @@ private fun <T : Any> TaskListIosView(
               HStack {
                 Text(
                   section.title,
-                  modifier =
-                    Modifier.foregroundStyle(
-                      when (section.tone) {
-                        SectionTone.OVERDUE -> Color.red
-                        SectionTone.TODAY -> Color.orange
-                        SectionTone.MUTED -> Color.secondary
-                      },
-                    ),
+                  modifier = Modifier.foregroundStyle(iosSectionColor(section.tone)),
                 )
                 Spacer()
                 Text(section.items.size.toString())
@@ -639,10 +588,13 @@ private fun IosTaskRow(
   isCompleting: Boolean,
   onOpen: () -> Unit,
   onComplete: () -> Unit,
+  onDoToday: () -> Unit,
+  onRemoveDate: () -> Unit,
   onSkip: () -> Unit,
   onSnoozeTomorrow: () -> Unit,
   onSnoozeNextWeek: () -> Unit,
 ) {
+  val actions = availableActionsFor(item)
   val bucket = item.projection.bucket
   val circleColor =
     when {
@@ -666,15 +618,24 @@ private fun IosTaskRow(
           edge = HorizontalEdge.leading,
           allowsFullSwipe = true,
           content = {
-            Button("Complete", systemImage = SFSymbol.checkmarkCircle, action = onComplete).also {}
+            if (actions.canComplete) {
+              Button("Complete", systemImage = SFSymbol.checkmarkCircle, action = onComplete)
+            }
           },
         )
         .swipeActions(
           edge = HorizontalEdge.trailing,
           allowsFullSwipe = false,
           content = {
-            Button("Skip", systemImage = SFSymbol.forwardEnd, action = onSkip)
-            Button("Tomorrow", systemImage = SFSymbol.clock, action = onSnoozeTomorrow)
+            if (actions.canSkip) {
+              Button("Skip", systemImage = SFSymbol.forwardEnd, action = onSkip)
+            }
+            if (actions.canSnooze) {
+              Button("Tomorrow", systemImage = SFSymbol.clock, action = onSnoozeTomorrow)
+            }
+            if (actions.canDoToday) {
+              Button("Do today", systemImage = SFSymbol.sunMax, action = onDoToday)
+            }
           },
         ),
   ) {
@@ -718,11 +679,14 @@ private fun IosTaskRow(
       }
     }
 
-    Menu("More", systemImage = SFSymbol.ellipsis) {
-      Button("Snooze until tomorrow", systemImage = SFSymbol.clock, action = onSnoozeTomorrow)
-      Button("Snooze 1 week", systemImage = SFSymbol.calendar, action = onSnoozeNextWeek)
-      Button("Skip", systemImage = SFSymbol.forwardEnd, action = onSkip)
-    }
+    IosTaskOverflowMenu(
+      actions = actions,
+      onDoToday = onDoToday,
+      onSnoozeTomorrow = onSnoozeTomorrow,
+      onSnoozeNextWeek = onSnoozeNextWeek,
+      onSkip = onSkip,
+      onRemoveDate = onRemoveDate,
+    )
   }
 }
 
@@ -742,19 +706,12 @@ private fun AreasIosListView(
         .refreshable { onRefresh() },
   ) {
     if (state.isLoading) {
-      HStack {
-        Spacer()
-        ProgressView()
-        Spacer()
-      }
+      IosLoadingRow()
     } else if (state.areas.isEmpty()) {
-      VStack(spacing = 8.0, modifier = Modifier.padding(Edge.Set.vertical, 24.0)) {
-        Text("No areas yet", modifier = Modifier.font(Font.headline))
-        Text(
-          "Group tasks by room or domain like Kitchen, Patio, or Car.",
-          modifier = Modifier.font(Font.subheadline).foregroundStyle(ShapeStyle.secondary),
-        )
-      }
+      IosEmptyBlock(
+        title = "No areas yet",
+        description = "Group tasks by room or domain like Kitchen, Patio, or Car.",
+      )
     } else {
       for (area in state.areas) key(area.id) {
         val statusColor =
@@ -774,10 +731,7 @@ private fun AreasIosListView(
           modifier = Modifier.buttonStyle(PrimitiveButtonStyle.plain),
         ) {
           HStack(spacing = 12.0) {
-            ColorView(
-              color = statusColor,
-              modifier = Modifier.frame(width = 10.0, height = 10.0).clipShape(Circle()),
-            )
+            IosStatusDot(color = statusColor, size = 10.0)
             VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) {
               Text(area.name, modifier = Modifier.font(Font.headline))
               Text(
@@ -849,6 +803,7 @@ private fun TaskDetailIosView(
   TaskEditorIosForm(
     state = state,
     viewModel = viewModel,
+    onActionDone = onPop,
     modifier =
       Modifier.navigationTitle("Task")
         .toolbarTitleDisplayMode(ToolbarTitleDisplayMode.inline)
@@ -861,29 +816,6 @@ private fun TaskDetailIosView(
               viewModel.save(onSuccess = {})
             }
           }
-        }
-        .toolbarItem(ToolbarItemPlacement.bottomBar) {
-          HStack(spacing = 16.0) {
-            Button("Skip", systemImage = SFSymbol.forwardEnd) {
-              viewModel.skip(onDone = onPop)
-            }
-            Menu("Snooze", systemImage = SFSymbol.clock) {
-              Button("Until tomorrow", systemImage = SFSymbol.clock) {
-                viewModel.snoozeTomorrow(onDone = onPop)
-              }
-              Button("Next week", systemImage = SFSymbol.calendar) {
-                viewModel.snoozeNextWeek(onDone = onPop)
-              }
-            }
-            Spacer()
-            Button(
-              "Complete",
-              systemImage = SFSymbol.checkmark,
-              modifier = Modifier.buttonStyle(PrimitiveButtonStyle.borderedProminent),
-            ) {
-              viewModel.complete(onDone = onPop)
-            }
-          }
         },
   )
 }
@@ -893,27 +825,24 @@ private fun TaskEditorIosForm(
   state: TaskEditorUiState,
   viewModel: TaskEditorViewModel,
   modifier: Modifier,
+  onActionDone: () -> Unit = {},
 ) {
   Form(modifier = modifier) {
-    state.statusDisplay?.let { status ->
-      val color =
-        when (status.tone) {
-          StatusTone.OVERDUE -> Color.red
-          StatusTone.TODAY -> Color.orange
-          StatusTone.FRESH -> Color.green
-          StatusTone.MUTED -> Color.secondary
-        }
+    if (!state.isNew && (state.statusDisplay != null || state.availableActions.hasPrimaryActions)) {
       Section {
-        HStack(spacing = 10.0) {
-          ColorView(
-            color = color,
-            modifier = Modifier.frame(width = 9.0, height = 9.0).clipShape(Circle()),
-          )
-          Text(
-            status.label,
-            modifier = Modifier.font(Font.subheadline.bold()).foregroundStyle(color),
-          )
+        state.statusDisplay?.let { status ->
+          IosStatusDotRow(label = status.label, tone = status.tone)
         }
+        IosTaskActionBar(
+          actions = state.availableActions,
+          acting = state.isActing,
+          onComplete = { viewModel.complete(onDone = onActionDone) },
+          onDoToday = { viewModel.doToday() },
+          onSkip = { viewModel.skip(onDone = onActionDone) },
+          onSnoozeTomorrow = { viewModel.snoozeTomorrow(onDone = onActionDone) },
+          onSnoozeNextWeek = { viewModel.snoozeNextWeek(onDone = onActionDone) },
+          onRemoveDate = { viewModel.removeDueDate() },
+        )
       }
     }
 
@@ -1143,26 +1072,10 @@ private fun SettingsIosSheet(
           ),
     ) {
       Section("Account") {
-        HStack {
-          Text("Signed in")
-          Spacer()
-          Text(state.userDisplayName, modifier = Modifier.foregroundStyle(ShapeStyle.secondary))
-        }
-        HStack {
-          Text("Household")
-          Spacer()
-          Text(state.householdName, modifier = Modifier.foregroundStyle(ShapeStyle.secondary))
-        }
-        HStack {
-          Text("Time zone")
-          Spacer()
-          Text(state.timeZoneDisplay, modifier = Modifier.foregroundStyle(ShapeStyle.secondary))
-        }
-        HStack {
-          Text("Server")
-          Spacer()
-          Text(state.serverHostDisplay, modifier = Modifier.foregroundStyle(ShapeStyle.secondary))
-        }
+        IosKeyValueRow("Signed in", state.userDisplayName)
+        IosKeyValueRow("Household", state.householdName)
+        IosKeyValueRow("Time zone", state.timeZoneDisplay)
+        IosKeyValueRow("Server", state.serverHostDisplay)
         if (state.webSettingsUrl.isNotEmpty()) {
           Link("Manage household & members on web", destination = state.webSettingsUrl)
         }

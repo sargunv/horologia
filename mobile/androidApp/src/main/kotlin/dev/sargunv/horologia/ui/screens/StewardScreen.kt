@@ -3,7 +3,6 @@
 package dev.sargunv.horologia.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,10 +15,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -55,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.sargunv.horologia.shared.date.DateFormatting
@@ -64,6 +62,12 @@ import dev.sargunv.horologia.shared.model.AgentProposal
 import dev.sargunv.horologia.shared.model.AgentProposalStatus
 import dev.sargunv.horologia.shared.viewmodel.STEWARD_STARTERS
 import dev.sargunv.horologia.shared.viewmodel.StewardUiState
+import dev.sargunv.horologia.ui.designsystem.HorologiaEmptyState
+import dev.sargunv.horologia.ui.designsystem.HorologiaErrorState
+import dev.sargunv.horologia.ui.designsystem.HorologiaLayout
+import dev.sargunv.horologia.ui.designsystem.HorologiaLoadingState
+import dev.sargunv.horologia.ui.designsystem.HorologiaShapes
+import dev.sargunv.horologia.ui.designsystem.HorologiaSpacing
 
 @Composable
 fun StewardTabContent(
@@ -89,49 +93,32 @@ fun StewardTabContent(
     }
   }
 
-  Column(modifier = Modifier.fillMaxSize().imePadding()) {
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier = Modifier.fillMaxSize().imePadding(),
+  ) {
     when {
       state.isLoading -> {
         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-          LoadingIndicator()
+          HorologiaLoadingState()
         }
       }
       state.errorMessage != null -> {
         val errMsg = state.errorMessage.orEmpty()
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.Center,
-          modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-        ) {
-          Text(
-            text = errMsg,
-            color = MaterialTheme.colorScheme.error,
-            textAlign = TextAlign.Center,
+        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+          HorologiaErrorState(
+            title = "Could not load Steward",
+            message = errMsg,
+            onRetry = onRefresh,
           )
-          Spacer(Modifier.height(12.dp))
-          FilledTonalButton(onClick = onRefresh) { Text("Try again") }
         }
       }
       state.status?.enabled == false -> {
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.Center,
-          modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.AutoAwesome,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(40.dp),
-          )
-          Spacer(Modifier.height(12.dp))
-          Text("Steward is not enabled", style = MaterialTheme.typography.titleMedium)
-          Spacer(Modifier.height(4.dp))
-          Text(
-            text = "Configure an AI model on your Horologia server to use Steward.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
+        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+          HorologiaEmptyState(
+            title = "Steward is not enabled",
+            description = "Configure an AI model on your Horologia server to use Steward.",
+            icon = Icons.Outlined.AutoAwesome,
           )
         }
       }
@@ -140,7 +127,10 @@ fun StewardTabContent(
           Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier =
-              Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
+              Modifier.weight(1f)
+                .fillMaxWidth()
+                .widthIn(max = HorologiaLayout.maxConversationWidth)
+                .padding(horizontal = HorologiaSpacing.xl, vertical = HorologiaSpacing.xxl),
           ) {
             Icon(
               imageVector = Icons.Outlined.AutoAwesome,
@@ -154,7 +144,7 @@ fun StewardTabContent(
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(HorologiaSpacing.sm))
             STEWARD_STARTERS.forEach { prompt ->
               AssistChip(
                 onClick = { onSend(prompt) },
@@ -165,9 +155,13 @@ fun StewardTabContent(
         } else if (session != null) {
           LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding =
+              PaddingValues(horizontal = HorologiaSpacing.lg, vertical = HorologiaSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(HorologiaSpacing.md),
+            modifier =
+              Modifier.weight(1f)
+                .fillMaxWidth()
+                .widthIn(max = HorologiaLayout.maxConversationWidth),
           ) {
             items(session.messages, key = { it.id }) { msg ->
               StewardMessageCard(message = msg)
@@ -177,6 +171,7 @@ fun StewardTabContent(
               item(key = "active-run") {
                 val active = session.activeRun
                 Card(
+                  shape = HorologiaShapes.messageBubble,
                   colors =
                     CardDefaults.cardColors(
                       containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -184,7 +179,7 @@ fun StewardTabContent(
                   modifier = Modifier.fillMaxWidth(),
                 ) {
                   Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(HorologiaSpacing.sm),
                     modifier = Modifier.padding(14.dp),
                   ) {
                     Row(
@@ -231,36 +226,41 @@ fun StewardTabContent(
 
         // Composer
         Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-          ) {
-            OutlinedTextField(
-              value = state.draft,
-              onValueChange = onDraftChange,
-              placeholder = { Text("Message Steward…") },
-              maxLines = 4,
-              shape = RoundedCornerShape(24.dp),
-              modifier = Modifier.weight(1f),
-            )
-            if (state.isRunning) {
-              FilledIconButton(
-                onClick = onCancelRun,
-                colors =
-                  IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                  ),
-              ) {
-                Icon(Icons.Outlined.Stop, contentDescription = "Stop")
-              }
-            } else {
-              FilledIconButton(
-                onClick = { onSend(null) },
-                enabled = state.draft.isNotBlank() && !state.isSending,
-              ) {
-                Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send")
+          Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
+            Row(
+              verticalAlignment = Alignment.Bottom,
+              horizontalArrangement = Arrangement.spacedBy(HorologiaSpacing.sm),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .widthIn(max = HorologiaLayout.maxConversationWidth)
+                  .padding(horizontal = HorologiaSpacing.md, vertical = HorologiaSpacing.sm),
+            ) {
+              OutlinedTextField(
+                value = state.draft,
+                onValueChange = onDraftChange,
+                placeholder = { Text("Message Steward…") },
+                maxLines = 4,
+                shape = HorologiaShapes.composerField,
+                modifier = Modifier.weight(1f),
+              )
+              if (state.isRunning) {
+                FilledIconButton(
+                  onClick = onCancelRun,
+                  colors =
+                    IconButtonDefaults.filledIconButtonColors(
+                      containerColor = MaterialTheme.colorScheme.errorContainer,
+                      contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                ) {
+                  Icon(Icons.Outlined.Stop, contentDescription = "Stop")
+                }
+              } else {
+                FilledIconButton(
+                  onClick = { onSend(null) },
+                  enabled = state.draft.isNotBlank() && !state.isSending,
+                ) {
+                  Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send")
+                }
               }
             }
           }
@@ -271,11 +271,13 @@ fun StewardTabContent(
 
   if (historySheetOpen) {
     ModalBottomSheet(onDismissRequest = onDismissHistory) {
-      Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+      Column(modifier = Modifier.fillMaxWidth().padding(bottom = HorologiaSpacing.xxl)) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .padding(horizontal = HorologiaSpacing.xl, vertical = HorologiaSpacing.sm),
         ) {
           Text("Conversations", style = MaterialTheme.typography.titleMedium)
           FilledTonalButton(onClick = onNewConversation) { Text("New") }
@@ -285,27 +287,27 @@ fun StewardTabContent(
           Text(
             text = "No conversations yet.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(HorologiaSpacing.xl),
           )
         } else {
           state.sessions.forEach { s ->
             ListItem(
-              headlineContent = {
-                Text(
-                  text = s.title.ifBlank { "Conversation" },
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  fontWeight =
-                    if (s.id == state.selectedSessionId) FontWeight.SemiBold else FontWeight.Normal,
-                )
-              },
+              onClick = { onSelectSession(s.id) },
               supportingContent = {
                 Text(
                   "${s.messageCount} messages · ${DateFormatting.formatRelativeTime(s.updatedAt)}",
                 )
               },
-              modifier = Modifier.fillMaxWidth().clickable { onSelectSession(s.id) },
-            )
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = s.title.ifBlank { "Conversation" },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight =
+                  if (s.id == state.selectedSessionId) FontWeight.SemiBold else FontWeight.Normal,
+              )
+            }
           }
         }
       }
@@ -326,11 +328,11 @@ private fun StewardMessageCard(message: AgentMessage) {
       color =
         if (isUser) MaterialTheme.colorScheme.primaryContainer
         else MaterialTheme.colorScheme.surfaceContainerLow,
-      shape = RoundedCornerShape(18.dp),
+      shape = HorologiaShapes.messageBubble,
       modifier = Modifier.fillMaxWidth(if (isUser) 0.84f else 1f),
     ) {
       Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(HorologiaSpacing.sm),
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
       ) {
         if (message.content.isNotBlank()) {
@@ -355,7 +357,7 @@ private fun StewardMessageCard(message: AgentMessage) {
             },
           )
           AnimatedVisibility(visible = toolsExpanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(HorologiaSpacing.xs)) {
               message.toolCalls.forEach { tc ->
                 Text(
                   text = "• ${tc.tool}: ${tc.result.take(120)}",
@@ -379,6 +381,7 @@ private fun ProposalCard(
   onDismiss: () -> Unit,
 ) {
   Card(
+    shape = HorologiaShapes.sectionCard,
     colors =
       CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
@@ -386,7 +389,7 @@ private fun ProposalCard(
     modifier = Modifier.fillMaxWidth(),
   ) {
     Column(
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(HorologiaSpacing.sm),
       modifier = Modifier.fillMaxWidth().padding(14.dp),
     ) {
       Row(
@@ -409,7 +412,7 @@ private fun ProposalCard(
         Text(text = proposal.summary, style = MaterialTheme.typography.bodySmall)
       }
       if (proposal.status == AgentProposalStatus.PENDING) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(HorologiaSpacing.sm)) {
           Button(onClick = onApprove, enabled = !busy) {
             Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(6.dp))

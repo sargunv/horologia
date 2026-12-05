@@ -4,15 +4,11 @@ package dev.sargunv.horologia.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -69,6 +65,7 @@ import dev.sargunv.horologia.shared.viewmodel.StewardViewModel
 import dev.sargunv.horologia.shared.viewmodel.TodayViewModel
 import dev.sargunv.horologia.shared.viewmodel.UpcomingMode
 import dev.sargunv.horologia.shared.viewmodel.UpcomingViewModel
+import dev.sargunv.horologia.ui.designsystem.HorologiaMotion
 import dev.sargunv.horologia.ui.screens.AddAwayScreen
 import dev.sargunv.horologia.ui.screens.AreaDetailScreen
 import dev.sargunv.horologia.ui.screens.AreasTabContent
@@ -185,36 +182,13 @@ private fun AuthenticatedApp(
     }
   }
 
-  // Navigation 3 NavDisplay provides built-in Android predictive back across every pushed route.
+  // Symmetric horizontal slide+fade across push, button-back, and Android predictive-back.
   NavDisplay(
     backStack = backStack,
     onBack = { popBack() },
-    transitionSpec = {
-      ContentTransform(
-        targetContentEnter =
-          slideInHorizontally(initialOffsetX = { it / 4 }, animationSpec = tween(260)) +
-            fadeIn(tween(220)),
-        initialContentExit =
-          slideOutHorizontally(targetOffsetX = { -it / 8 }, animationSpec = tween(260)) +
-            fadeOut(tween(160)),
-      )
-    },
-    popTransitionSpec = {
-      ContentTransform(
-        targetContentEnter =
-          slideInHorizontally(initialOffsetX = { -it / 8 }, animationSpec = tween(240)) +
-            fadeIn(tween(200)),
-        initialContentExit =
-          slideOutHorizontally(targetOffsetX = { it / 4 }, animationSpec = tween(240)) +
-            fadeOut(tween(180)),
-      )
-    },
-    predictivePopTransitionSpec = {
-      ContentTransform(
-        targetContentEnter = fadeIn(tween(220)) + scaleIn(initialScale = 0.94f),
-        initialContentExit = fadeOut(tween(220)) + scaleOut(targetScale = 0.92f),
-      )
-    },
+    transitionSpec = { HorologiaMotion.forwardTransition() },
+    popTransitionSpec = { HorologiaMotion.popTransition() },
+    predictivePopTransitionSpec = { HorologiaMotion.popTransition() },
     entryProvider = { route ->
       when (route) {
         is AppRoute.Tabs ->
@@ -391,15 +365,10 @@ private fun MainTabsScaffold(
     },
     snackbarHost = { SnackbarHost(snackbarHostState) },
   ) { innerPadding ->
-    // Material 3 fade-through transition between top-level destinations.
     AnimatedContent(
       targetState = activeTab,
       modifier = Modifier.fillMaxSize().padding(innerPadding),
-      transitionSpec = {
-        (fadeIn(animationSpec = tween(210, delayMillis = 70)) +
-          scaleIn(initialScale = 0.96f, animationSpec = tween(210, delayMillis = 70))) togetherWith
-          fadeOut(animationSpec = tween(90))
-      },
+      transitionSpec = { HorologiaMotion.tabFadeThrough() },
       label = "MainTabTransition",
     ) { tab ->
       when (tab) {
@@ -426,6 +395,8 @@ private fun MainTabsScaffold(
             onRefresh = todayViewModel::refresh,
             onPressTask = { onOpenTask(it.id) },
             onCompleteTask = todayViewModel::completeTask,
+            onDoTodayTask = todayViewModel::doTodayTask,
+            onRemoveTaskDate = todayViewModel::removeTaskDate,
             onSkipTask = todayViewModel::skipTask,
             onSnoozeTomorrow = todayViewModel::snoozeTomorrow,
             onSnoozeNextWeek = todayViewModel::snoozeNextWeek,
@@ -461,6 +432,8 @@ private fun MainTabsScaffold(
             onRefresh = upcomingViewModel::refresh,
             onPressTask = { onOpenTask(it.id) },
             onCompleteTask = upcomingViewModel::completeTask,
+            onDoTodayTask = upcomingViewModel::doTodayTask,
+            onRemoveTaskDate = upcomingViewModel::removeTaskDate,
             onSkipTask = upcomingViewModel::skipTask,
             onSnoozeTomorrow = upcomingViewModel::snoozeTomorrow,
             onSnoozeNextWeek = upcomingViewModel::snoozeNextWeek,
