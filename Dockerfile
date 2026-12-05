@@ -7,7 +7,6 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY api/package.json api/package.json
 COPY packages/api-client/package.json packages/api-client/package.json
 COPY web/package.json web/package.json
-COPY mobile/package.json mobile/package.json
 RUN pnpm install --frozen-lockfile --filter @horologia/api --filter @horologia/api-client --filter @horologia/web
 COPY api ./api
 COPY packages/api-client ./packages/api-client
