@@ -71,11 +71,7 @@ class HorologiaApi(
   private val baseUrl: String = "${normalizeServerUrl(serverUrl)}/api/v1"
 
   private val client: HttpClient =
-    if (engine != null) {
-      HttpClient(engine) { configureClient() }
-    } else {
-      HttpClient { configureClient() }
-    }
+    HttpClient(engine ?: createDefaultHttpEngine()) { configureClient() }
 
   private fun HttpClientConfig<*>.configureClient() {
     install(ContentNegotiation) { json(HorologiaJson) }
