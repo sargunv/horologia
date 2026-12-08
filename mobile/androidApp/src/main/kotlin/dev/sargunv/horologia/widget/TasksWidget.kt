@@ -24,6 +24,7 @@ import dev.sargunv.horologia.shared.model.WidgetView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 class TasksWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -41,18 +42,21 @@ class TasksWidget : GlanceAppWidget() {
 
   override val previewSizeMode = SizeMode.Responsive(TasksWidgetSizes.all)
 
-  override suspend fun provideGlance(context: Context, id: GlanceId) {
-    // Glance loads state before calling this, so a fetch here isn't visible via currentState()
-    // until the next update; keep the fresher of the two copies.
-    var fetched = TasksWidgetStore.read(context, id)
-    if (fetched.needsRefresh(System.currentTimeMillis(), FRESH_FOR_MILLIS)) {
-      TasksWidgetStore.refresh(context, id)
-      fetched = TasksWidgetStore.read(context, id)
+  override suspend fun provideGlance(context: Context, id: GlanceId): Unit = coroutineScope {
+    // Render from stored state right away; fetching happens in TasksWidgetRefreshWorker, which
+    // writes the result to state and calls update().
+    launch {
+      val snapshot = TasksWidgetStore.read(context, id)
+      if (snapshot.needsRefresh(System.currentTimeMillis(), FRESH_FOR_MILLIS)) {
+        TasksWidgetRefreshWorker.enqueue(
+          context,
+          GlanceAppWidgetManager(context).getAppWidgetId(id),
+        )
+      }
     }
     provideContent {
-      val current = TasksWidgetSnapshot.from(currentState<Preferences>())
       TasksWidgetTheme {
-        TasksWidgetContent(if (current.revision >= fetched.revision) current else fetched)
+        TasksWidgetContent(TasksWidgetSnapshot.from(currentState<Preferences>()))
       }
     }
   }
@@ -62,7 +66,7 @@ class TasksWidget : GlanceAppWidget() {
   }
 
   private companion object {
-    /** Updates within this window reuse the last fetch instead of hitting the server again. */
+    /** Updates within this window of the last fetch attempt don't start another one. */
     const val FRESH_FOR_MILLIS = 60_000L
   }
 }
@@ -132,7 +136,6 @@ private val PreviewSnapshot =
     fetchedAtMillis = 0L,
     lastAttemptMillis = 0L,
     pendingTaskIds = emptySet(),
-    revision = 0L,
   )
 
 private fun previewItem(

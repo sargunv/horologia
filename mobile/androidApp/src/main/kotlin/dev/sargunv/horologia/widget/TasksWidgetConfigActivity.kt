@@ -163,13 +163,7 @@ private fun TasksWidgetConfigScreen(
         HorologiaSegmentedChoice(
           options = WidgetView.entries,
           selected = config.view,
-          labelOf = { view ->
-            when (view) {
-              WidgetView.TODAY -> "Today"
-              WidgetView.SCHEDULED -> "Scheduled"
-              WidgetView.ANYTIME -> "Anytime"
-            }
-          },
+          labelOf = { context.getString(it.labelRes()) },
           onSelect = { config = config.copy(view = it) },
         )
         SupportingText(

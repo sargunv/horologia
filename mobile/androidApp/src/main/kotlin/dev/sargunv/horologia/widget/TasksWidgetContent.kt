@@ -76,16 +76,18 @@ private val FallbackColors =
 internal fun TasksWidgetContent(snapshot: TasksWidgetSnapshot) {
   val context = LocalContext.current
   val summary = snapshot.summary
+  val wide = LocalSize.current.width >= TasksWidgetSizes.wideShort.width
   Scaffold(
     titleBar = {
       TitleBar(
         startIcon = ImageProvider(R.drawable.ic_brand_mark),
-        title = snapshot.config.title(),
+        title = snapshot.config.title(context),
         iconColor = GlanceTheme.colors.primary,
         textColor = GlanceTheme.colors.onSurface,
         modifier = GlanceModifier.clickable(openAppAction(context)),
         actions = {
-          if (!snapshot.signedOut) {
+          // Compact widths give the title (and short status lines) the room instead.
+          if (wide && !snapshot.signedOut) {
             CircleIconButton(
               imageProvider = ImageProvider(R.drawable.ic_widget_refresh),
               contentDescription = context.getString(R.string.widget_refresh),
@@ -262,8 +264,7 @@ private fun StaleNotice(fetchedAtMillis: Long) {
     text = text,
     maxLines = 1,
     style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp),
-    modifier =
-      GlanceModifier.fillMaxWidth().padding(start = RowTextStart, end = 16.dp, bottom = 4.dp),
+    modifier = GlanceModifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
   )
 }
 
@@ -342,16 +343,9 @@ private fun MessageContent(
 /** Start inset of row text: row padding plus the checkbox's touch target. */
 private val RowTextStart = 36.dp
 
-private fun TasksWidgetConfig.title(): String =
-  listOfNotNull(
-      when (view) {
-        WidgetView.TODAY -> "Today"
-        WidgetView.SCHEDULED -> "Scheduled"
-        WidgetView.ANYTIME -> "Anytime"
-      },
-      areaName,
-    )
-    .joinToString(" · ")
+/** "Area · View", area first so it survives truncation on narrow widgets. */
+private fun TasksWidgetConfig.title(context: Context): String =
+  listOfNotNull(areaName, context.getString(view.labelRes())).joinToString(" · ")
 
 private fun openAppAction(context: Context): Action =
   actionStartActivity(

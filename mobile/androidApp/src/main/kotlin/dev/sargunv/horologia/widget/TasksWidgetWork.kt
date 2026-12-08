@@ -20,7 +20,9 @@ import androidx.work.workDataOf
 import dev.sargunv.horologia.shared.network.HorologiaApiException
 import dev.sargunv.horologia.shared.storage.WidgetBridge
 import java.io.IOException
+import java.time.Instant
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 /** Lets the app nudge every placed widget to refetch after data changes or sign-in/out. */
 class AndroidWidgetBridge(private val context: Context) : WidgetBridge {
@@ -44,7 +46,10 @@ class TasksWidgetRefreshWorker(context: Context, params: WorkerParameters) :
     if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
       TasksWidgetStore.refreshAll(applicationContext)
     } else {
-      val glanceId = GlanceAppWidgetManager(applicationContext).getGlanceIdBy(appWidgetId)
+      // The widget may have been removed since this was enqueued.
+      val glanceId =
+        runCatching { GlanceAppWidgetManager(applicationContext).getGlanceIdBy(appWidgetId) }
+          .getOrNull() ?: return Result.success()
       TasksWidgetStore.refresh(applicationContext, glanceId)
       TasksWidget().update(applicationContext, glanceId)
     }
@@ -81,15 +86,15 @@ class CompleteTaskWorker(context: Context, params: WorkerParameters) :
   CoroutineWorker(context, params) {
   override suspend fun doWork(): Result {
     val taskId = inputData.getString(KEY_TASK_ID) ?: return Result.failure()
-    val api = createWidgetApi(applicationContext)
-    if (api != null) {
-      try {
-        api.use { it.completeTask(taskId) }
-      } catch (e: IOException) {
-        if (runAttemptCount < MAX_ATTEMPTS) return Result.retry()
-      } catch (e: HorologiaApiException) {
-        if (e.status >= 500 && runAttemptCount < MAX_ATTEMPTS) return Result.retry()
-      }
+    val completedAt = inputData.getString(KEY_COMPLETED_AT)
+    try {
+      createWidgetApi(applicationContext)?.use { it.completeTask(taskId, completedAt) }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      val transient = e is IOException || (e is HorologiaApiException && e.status >= 500)
+      if (transient && runAttemptCount < MAX_ATTEMPTS) return Result.retry()
+      // Anything else is final: fall through so the row is unchecked and shows the server's truth.
     }
     TasksWidgetStore.refreshAll(applicationContext, resolvedTaskIds = setOf(taskId))
     return Result.success()
@@ -97,12 +102,17 @@ class CompleteTaskWorker(context: Context, params: WorkerParameters) :
 
   companion object {
     private const val KEY_TASK_ID = "task_id"
+    private const val KEY_COMPLETED_AT = "completed_at"
     private const val MAX_ATTEMPTS = 5
 
-    fun enqueue(context: Context, taskId: String) {
+    /**
+     * [completedAt] is the RFC 3339 instant of the tap, so a check made offline and synced later
+     * (even after midnight) is recorded on the day it happened.
+     */
+    fun enqueue(context: Context, taskId: String, completedAt: String) {
       val request =
         OneTimeWorkRequestBuilder<CompleteTaskWorker>()
-          .setInputData(workDataOf(KEY_TASK_ID to taskId))
+          .setInputData(workDataOf(KEY_TASK_ID to taskId, KEY_COMPLETED_AT to completedAt))
           .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
           .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
           .build()
@@ -121,9 +131,10 @@ class CompleteTaskAction : ActionCallback {
   ) {
     val taskId = parameters[TaskIdKey] ?: return
     if (parameters[ToggleableStateKey] == false) return
+    val completedAt = Instant.now().toString()
     TasksWidgetStore.setPending(context, glanceId, taskId, pending = true)
     TasksWidget().update(context, glanceId)
-    CompleteTaskWorker.enqueue(context, taskId)
+    CompleteTaskWorker.enqueue(context, taskId, completedAt)
   }
 
   companion object {

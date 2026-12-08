@@ -4,6 +4,9 @@
 
   <string name="widget_name">Tasks</string>
   <string name="widget_description">Check off what\'s due today, coming up, or anytime. Pick your tasks or everyone\'s, and narrow it to one area.</string>
+  <string name="widget_view_today">Today</string>
+  <string name="widget_view_scheduled">Scheduled</string>
+  <string name="widget_view_anytime">Anytime</string>
   <string name="widget_refresh">Refresh</string>
   <string name="widget_complete_task">Complete %1$s</string>
   <string name="widget_more">+%1$d more</string>

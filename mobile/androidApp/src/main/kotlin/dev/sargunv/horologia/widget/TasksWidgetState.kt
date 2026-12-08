@@ -2,6 +2,7 @@ package dev.sargunv.horologia.widget
 
 import android.content.Context
 import android.os.Build
+import androidx.annotation.StringRes
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -14,6 +15,7 @@ import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import dev.sargunv.horologia.BuildConfig
+import dev.sargunv.horologia.R
 import dev.sargunv.horologia.platform.AndroidCredentialStore
 import dev.sargunv.horologia.shared.model.WidgetScope
 import dev.sargunv.horologia.shared.model.WidgetSummary
@@ -23,6 +25,8 @@ import dev.sargunv.horologia.shared.network.HorologiaApiException
 import dev.sargunv.horologia.shared.network.HorologiaJson
 import dev.sargunv.horologia.shared.storage.PlatformInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Items fetched per widget; the list scrolls, and anything past this shows as "+N more". */
 internal const val WIDGET_ITEM_LIMIT = 15
@@ -40,7 +44,30 @@ data class TasksWidgetConfig(
    */
   val queryKey: String
     get() = "${view.name}/${scope.name}/${areaId.orEmpty()}"
+
+  companion object {
+    fun from(prefs: Preferences): TasksWidgetConfig =
+      TasksWidgetConfig(
+        view =
+          prefs[Keys.view]?.let { runCatching { WidgetView.valueOf(it) }.getOrNull() }
+            ?: WidgetView.TODAY,
+        scope =
+          prefs[Keys.scope]?.let { runCatching { WidgetScope.valueOf(it) }.getOrNull() }
+            ?: WidgetScope.MINE,
+        areaId = prefs[Keys.areaId],
+        areaName = prefs[Keys.areaName],
+      )
+  }
 }
+
+/** Display name of a widget view, shared by the widget title and the config activity. */
+@StringRes
+internal fun WidgetView.labelRes(): Int =
+  when (this) {
+    WidgetView.TODAY -> R.string.widget_view_today
+    WidgetView.SCHEDULED -> R.string.widget_view_scheduled
+    WidgetView.ANYTIME -> R.string.widget_view_anytime
+  }
 
 /** Everything the widget renders, read from its Glance state. */
 data class TasksWidgetSnapshot(
@@ -51,24 +78,18 @@ data class TasksWidgetSnapshot(
   val fetchedAtMillis: Long,
   val lastAttemptMillis: Long,
   val pendingTaskIds: Set<String>,
-  val revision: Long,
 ) {
+  /**
+   * Whether an update should kick off a fetch: never while signed out (signing in refreshes every
+   * widget), and at most once per [maxAgeMillis] whether or not the last attempt worked, so a cold
+   * widget that can't reach the server doesn't refetch on every update.
+   */
   fun needsRefresh(nowMillis: Long, maxAgeMillis: Long): Boolean =
-    summary == null || nowMillis - lastAttemptMillis > maxAgeMillis
+    !signedOut && nowMillis - lastAttemptMillis > maxAgeMillis
 
   companion object {
     fun from(prefs: Preferences): TasksWidgetSnapshot {
-      val config =
-        TasksWidgetConfig(
-          view =
-            prefs[Keys.view]?.let { runCatching { WidgetView.valueOf(it) }.getOrNull() }
-              ?: WidgetView.TODAY,
-          scope =
-            prefs[Keys.scope]?.let { runCatching { WidgetScope.valueOf(it) }.getOrNull() }
-              ?: WidgetScope.MINE,
-          areaId = prefs[Keys.areaId],
-          areaName = prefs[Keys.areaName],
-        )
+      val config = TasksWidgetConfig.from(prefs)
       val summary =
         prefs[Keys.summaryJson]
           ?.takeIf { prefs[Keys.summaryQuery] == config.queryKey }
@@ -81,7 +102,6 @@ data class TasksWidgetSnapshot(
         fetchedAtMillis = prefs[Keys.fetchedAt] ?: 0L,
         lastAttemptMillis = prefs[Keys.lastAttempt] ?: 0L,
         pendingTaskIds = prefs[Keys.pending].orEmpty(),
-        revision = prefs[Keys.revision] ?: 0L,
       )
     }
   }
@@ -99,14 +119,9 @@ private object Keys {
   val fetchedAt = longPreferencesKey("fetched_at")
   val lastAttempt = longPreferencesKey("last_attempt")
   val pending = stringSetPreferencesKey("pending_task_ids")
-  val revision = longPreferencesKey("revision")
 }
 
-/**
- * Reads and writes per-widget Glance state and fetches widget data with the app's stored
- * credentials. Every write bumps a revision so the widget can tell which copy of its state is
- * newer.
- */
+/** Reads and writes per-widget Glance state and fetches widget data with the app's credentials. */
 object TasksWidgetStore {
   suspend fun read(context: Context, glanceId: GlanceId): TasksWidgetSnapshot =
     TasksWidgetSnapshot.from(
@@ -114,7 +129,7 @@ object TasksWidgetStore {
     )
 
   suspend fun writeConfig(context: Context, glanceId: GlanceId, config: TasksWidgetConfig) {
-    edit(context, glanceId) { prefs ->
+    updateAppWidgetState(context, glanceId) { prefs ->
       prefs[Keys.view] = config.view.name
       prefs[Keys.scope] = config.scope.name
       prefs.setOrRemove(Keys.areaId, config.areaId)
@@ -123,7 +138,7 @@ object TasksWidgetStore {
   }
 
   suspend fun setPending(context: Context, glanceId: GlanceId, taskId: String, pending: Boolean) {
-    edit(context, glanceId) { prefs ->
+    updateAppWidgetState(context, glanceId) { prefs ->
       val current = prefs[Keys.pending].orEmpty()
       prefs[Keys.pending] = if (pending) current + taskId else current - taskId
     }
@@ -140,7 +155,8 @@ object TasksWidgetStore {
 
   /**
    * Fetches this widget's view and stores the result. On failure the last good summary is kept and
-   * the error is recorded alongside it.
+   * the error is recorded alongside it. A result for a query the widget has since been reconfigured
+   * away from is dropped, so a slower, older fetch can't overwrite the new view.
    */
   suspend fun refresh(
     context: Context,
@@ -160,13 +176,16 @@ object TasksWidgetStore {
         Result.failure(e)
       }
     }
-    val unauthorized = (result?.exceptionOrNull() as? HorologiaApiException)?.status == 401
-    edit(context, glanceId) { prefs ->
+    val signedOut =
+      result == null || (result.exceptionOrNull() as? HorologiaApiException)?.status == 401
+    updateAppWidgetState(context, glanceId) { prefs ->
+      prefs[Keys.pending] = prefs[Keys.pending].orEmpty() - resolvedTaskIds
+      val superseded = TasksWidgetConfig.from(prefs).queryKey != config.queryKey
+      if (!signedOut && superseded) return@updateAppWidgetState
       val now = System.currentTimeMillis()
       prefs[Keys.lastAttempt] = now
-      prefs[Keys.pending] = prefs[Keys.pending].orEmpty() - resolvedTaskIds
       when {
-        result == null || unauthorized -> {
+        signedOut || result == null -> {
           prefs[Keys.signedOut] = true
           prefs.remove(Keys.summaryJson)
           prefs.remove(Keys.summaryQuery)
@@ -188,37 +207,30 @@ object TasksWidgetStore {
     }
   }
 
-  private suspend fun edit(
-    context: Context,
-    glanceId: GlanceId,
-    block: (MutablePreferences) -> Unit,
-  ) {
-    updateAppWidgetState(context, glanceId) { prefs ->
-      block(prefs)
-      prefs[Keys.revision] = (prefs[Keys.revision] ?: 0L) + 1
-    }
-  }
-
   private fun <T> MutablePreferences.setOrRemove(key: Preferences.Key<T>, value: T?) {
     if (value == null) remove(key) else this[key] = value
   }
 }
 
-/** Builds an API client from the app's stored credentials, or null when signed out. */
-internal fun createWidgetApi(context: Context): HorologiaApi? {
-  val credentials = AndroidCredentialStore(context)
-  val token = credentials.getToken()?.takeIf { it.isNotBlank() } ?: return null
-  return HorologiaApi(
-    serverUrl = credentials.getServerUrl(),
-    token = token,
-    platformInfo =
-      PlatformInfo(
-        osName = "android",
-        appVersion = BuildConfig.VERSION_NAME,
-        deviceLabel = "Widget · ${Build.MODEL ?: "Android"}",
-      ),
-  )
-}
+/**
+ * Builds an API client from the app's stored credentials, or null when signed out. Reading the
+ * credentials touches SharedPreferences and the Keystore, so it runs on the IO dispatcher.
+ */
+internal suspend fun createWidgetApi(context: Context): HorologiaApi? =
+  withContext(Dispatchers.IO) {
+    val credentials = AndroidCredentialStore(context)
+    val token = credentials.getToken()?.takeIf { it.isNotBlank() } ?: return@withContext null
+    HorologiaApi(
+      serverUrl = credentials.getServerUrl(),
+      token = token,
+      platformInfo =
+        PlatformInfo(
+          osName = "android",
+          appVersion = BuildConfig.VERSION_NAME,
+          deviceLabel = "Widget · ${Build.MODEL ?: "Android"}",
+        ),
+    )
+  }
 
 internal inline fun <T> HorologiaApi.use(block: (HorologiaApi) -> T): T =
   try {
