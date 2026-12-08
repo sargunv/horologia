@@ -2,6 +2,7 @@ package dev.sargunv.horologia.widget
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -159,14 +160,16 @@ object TasksWidgetStore {
    * the error is recorded alongside it. A result for a query the widget has since been reconfigured
    * away from is dropped, so a slower, older fetch can't overwrite the new view, and so is any
    * result from a request that started before the one already applied (e.g. a startup refresh
-   * landing after the refresh that followed a completion).
+   * landing after the refresh that followed a completion). Request order uses the monotonic
+   * `elapsedRealtime` clock, so wall-clock changes can't wedge it; a stored start later than now
+   * means the device rebooted and is ignored.
    */
   suspend fun refresh(
     context: Context,
     glanceId: GlanceId,
     resolvedTaskIds: Set<String> = emptySet(),
   ) {
-    val startedAt = System.currentTimeMillis()
+    val startedAt = SystemClock.elapsedRealtime()
     val config = read(context, glanceId).config
     val api = createWidgetApi(context)
     val result: Result<WidgetSummary>? = api?.use {
@@ -184,14 +187,17 @@ object TasksWidgetStore {
       result == null || (result.exceptionOrNull() as? HorologiaApiException)?.status == 401
     updateAppWidgetState(context, glanceId) { prefs ->
       prefs[Keys.pending] = prefs[Keys.pending].orEmpty() - resolvedTaskIds
-      if (startedAt < (prefs[Keys.appliedRequestStart] ?: 0L)) return@updateAppWidgetState
+      val applied = prefs[Keys.appliedRequestStart] ?: 0L
+      if (startedAt < applied && applied <= SystemClock.elapsedRealtime()) {
+        return@updateAppWidgetState
+      }
       val superseded = TasksWidgetConfig.from(prefs).queryKey != config.queryKey
       if (!signedOut && superseded) return@updateAppWidgetState
-      prefs[Keys.appliedRequestStart] = startedAt
       val now = System.currentTimeMillis()
       prefs[Keys.lastAttempt] = now
       when {
         signedOut || result == null -> {
+          prefs[Keys.appliedRequestStart] = startedAt
           prefs[Keys.signedOut] = true
           prefs.remove(Keys.summaryJson)
           prefs.remove(Keys.summaryQuery)
@@ -199,12 +205,15 @@ object TasksWidgetStore {
           prefs.remove(Keys.pending)
         }
         result.isSuccess -> {
+          prefs[Keys.appliedRequestStart] = startedAt
           prefs[Keys.signedOut] = false
           prefs[Keys.summaryJson] = HorologiaJson.encodeToString(result.getOrThrow())
           prefs[Keys.summaryQuery] = config.queryKey
           prefs[Keys.fetchedAt] = now
           prefs.remove(Keys.error)
         }
+        // A failure keeps the cached summary, so it doesn't advance the applied request: a
+        // slower request that succeeds afterwards should still replace that summary.
         else -> {
           prefs[Keys.signedOut] = false
           prefs[Keys.error] = result.exceptionOrNull()?.message ?: "Couldn't refresh"
