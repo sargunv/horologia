@@ -1303,7 +1303,9 @@ private fun SettingsIosSheet(
         IosKeyValueRow("Time zone", state.timeZoneDisplay)
         IosKeyValueRow("Server", state.serverHostDisplay)
         if (state.webSettingsUrl.isNotEmpty()) {
-          Link("Manage household & members on web", destination = state.webSettingsUrl)
+          // Not Link(title, destination): ComposeSwiftUI 1.0.0 overwrites that view's renderer with
+          // List(selection:) on iOS, so it draws an empty row. The label overload renders fine.
+          Link(destination = state.webSettingsUrl) { Text("Manage household & members on web") }
         }
       }
 
