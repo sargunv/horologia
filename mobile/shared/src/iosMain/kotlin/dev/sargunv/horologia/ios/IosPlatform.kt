@@ -2,6 +2,7 @@
 
 package dev.sargunv.horologia.ios
 
+import dev.sargunv.horologia.shared.storage.APP_GROUP_ID
 import dev.sargunv.horologia.shared.storage.AppPreferences
 import dev.sargunv.horologia.shared.storage.CredentialStore
 import dev.sargunv.horologia.shared.storage.DEFAULT_SERVER_URL
@@ -31,6 +32,7 @@ import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
 import platform.Security.errSecSuccess
+import platform.Security.kSecAttrAccessGroup
 import platform.Security.kSecAttrAccessible
 import platform.Security.kSecAttrAccessibleAfterFirstUnlock
 import platform.Security.kSecAttrAccount
@@ -60,8 +62,13 @@ class IosAppPreferences : AppPreferences {
   }
 }
 
+/**
+ * Keeps credentials where the widget extension can read them too: the server URL in the App Group's
+ * defaults, and the token in a keychain item whose access group is the App Group (an App Group
+ * doubles as a keychain access group, so no keychain-sharing entitlement is needed).
+ */
 class IosCredentialStore : CredentialStore {
-  private val defaults = NSUserDefaults.standardUserDefaults
+  private val defaults = NSUserDefaults(suiteName = APP_GROUP_ID)
 
   override fun getServerUrl(): String =
     defaults.stringForKey(KEY_SERVER_URL)?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
@@ -78,13 +85,15 @@ class IosCredentialStore : CredentialStore {
   }
 
   private fun readKeychainString(): String? = memScoped {
-    val query = CFDictionaryCreateMutable(null, 5, null, null) ?: return null
+    val query = CFDictionaryCreateMutable(null, 6, null, null) ?: return null
     val serviceRef = CFBridgingRetain(KEYCHAIN_SERVICE)
     val accountRef = CFBridgingRetain(KEYCHAIN_ACCOUNT)
+    val groupRef = CFBridgingRetain(APP_GROUP_ID)
     try {
       CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
       CFDictionaryAddValue(query, kSecAttrService, serviceRef)
       CFDictionaryAddValue(query, kSecAttrAccount, accountRef)
+      CFDictionaryAddValue(query, kSecAttrAccessGroup, groupRef)
       CFDictionaryAddValue(query, kSecReturnData, kCFBooleanTrue)
       CFDictionaryAddValue(query, kSecMatchLimit, kSecMatchLimitOne)
 
@@ -97,6 +106,7 @@ class IosCredentialStore : CredentialStore {
       CFRelease(query)
       serviceRef?.let { CFRelease(it) }
       accountRef?.let { CFRelease(it) }
+      groupRef?.let { CFRelease(it) }
     }
   }
 
@@ -104,14 +114,16 @@ class IosCredentialStore : CredentialStore {
     deleteKeychainString()
     val nsString = NSString.create(string = value)
     val data = nsString.dataUsingEncoding(NSUTF8StringEncoding) ?: return
-    val query = CFDictionaryCreateMutable(null, 5, null, null) ?: return
+    val query = CFDictionaryCreateMutable(null, 6, null, null) ?: return
     val serviceRef = CFBridgingRetain(KEYCHAIN_SERVICE)
     val accountRef = CFBridgingRetain(KEYCHAIN_ACCOUNT)
+    val groupRef = CFBridgingRetain(APP_GROUP_ID)
     val dataRef = CFBridgingRetain(data)
     try {
       CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
       CFDictionaryAddValue(query, kSecAttrService, serviceRef)
       CFDictionaryAddValue(query, kSecAttrAccount, accountRef)
+      CFDictionaryAddValue(query, kSecAttrAccessGroup, groupRef)
       CFDictionaryAddValue(query, kSecValueData, dataRef)
       CFDictionaryAddValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlock)
       SecItemAdd(query, null)
@@ -119,23 +131,27 @@ class IosCredentialStore : CredentialStore {
       CFRelease(query)
       serviceRef?.let { CFRelease(it) }
       accountRef?.let { CFRelease(it) }
+      groupRef?.let { CFRelease(it) }
       dataRef?.let { CFRelease(it) }
     }
   }
 
   private fun deleteKeychainString() {
-    val query = CFDictionaryCreateMutable(null, 3, null, null) ?: return
+    val query = CFDictionaryCreateMutable(null, 4, null, null) ?: return
     val serviceRef = CFBridgingRetain(KEYCHAIN_SERVICE)
     val accountRef = CFBridgingRetain(KEYCHAIN_ACCOUNT)
+    val groupRef = CFBridgingRetain(APP_GROUP_ID)
     try {
       CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
       CFDictionaryAddValue(query, kSecAttrService, serviceRef)
       CFDictionaryAddValue(query, kSecAttrAccount, accountRef)
+      CFDictionaryAddValue(query, kSecAttrAccessGroup, groupRef)
       SecItemDelete(query)
     } finally {
       CFRelease(query)
       serviceRef?.let { CFRelease(it) }
       accountRef?.let { CFRelease(it) }
+      groupRef?.let { CFRelease(it) }
     }
   }
 }

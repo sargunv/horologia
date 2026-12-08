@@ -95,6 +95,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.sargunv.horologia.widgets
+        # Pine, matching the app's accent; `.tint` in widgets resolves to this.
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SKIP_INSTALL: YES
         LD_RUNPATH_SEARCH_PATHS:
           - $(inherited)
