@@ -5,7 +5,7 @@ use axum::extract::{Query, State};
 use chrono::Utc;
 use horologia_core::{
     TaskEvent, TaskStatusBucket, TaskWithProjection, WidgetScope, WidgetSummary, WidgetTaskItem,
-    project_task, sort_projected_tasks,
+    WidgetView, project_task, sort_projected_tasks,
 };
 use serde::Deserialize;
 
@@ -22,6 +22,8 @@ pub struct WidgetQuery {
     #[serde(default)]
     pub scope: Option<WidgetScope>,
     #[serde(default)]
+    pub view: Option<WidgetView>,
+    #[serde(default)]
     pub area_id: Option<String>,
     #[serde(default)]
     pub limit: Option<i32>,
@@ -29,9 +31,14 @@ pub struct WidgetQuery {
 
 /// Returns a compact, pre-ranked Home Screen widget summary.
 ///
-/// Scope semantics:
-/// - `mine`: tasks whose effective assignee is the authenticated user OR unassigned (shared pool).
+/// Scope semantics (matching the app's Mine / Everyone filter):
+/// - `mine`: tasks whose effective assignee is the authenticated user.
 /// - `household` (default when omitted): all non-archived household tasks.
+///
+/// View semantics (matching the app's lists; paused tasks never appear):
+/// - `today` (default): overdue, due today, then coming up soon.
+/// - `scheduled`: every task with a next due date, overdue first, then soonest due.
+/// - `anytime`: unscheduled anytime and fresh tasks.
 pub async fn summary(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
@@ -79,14 +86,10 @@ pub async fn summary(
             let mut task = task;
             let projection = project_task(&task, task_events, &away, now, tz);
 
-            if scope == WidgetScope::Mine {
-                let matches_mine = match projection.effective_assignee_id.as_deref() {
-                    Some(uid) => uid == user.id,
-                    None => true, // Shared unassigned pool
-                };
-                if !matches_mine {
-                    return None;
-                }
+            if scope == WidgetScope::Mine
+                && projection.effective_assignee_id.as_deref() != Some(user.id.as_str())
+            {
+                return None;
             }
 
             task.ownership = horologia_core::effective_ownership(&task, task_events);
@@ -103,16 +106,22 @@ pub async fn summary(
         .filter(|t| t.projection.bucket == TaskStatusBucket::DueToday)
         .count() as i32;
 
+    let view = query.view.unwrap_or_default();
+    projected.retain(|t| !t.task.paused && in_view(view, t));
     sort_projected_tasks(&mut projected);
+    if view == WidgetView::Scheduled {
+        // Overdue first, then by date, keeping the dueness order within each day.
+        projected.sort_by_key(|t| {
+            (
+                t.projection.bucket != TaskStatusBucket::Overdue,
+                t.projection.next_due_date,
+            )
+        });
+    }
+    let total_count = projected.len() as i32;
 
     let items: Vec<WidgetTaskItem> = projected
         .into_iter()
-        .filter(|t| {
-            matches!(
-                t.projection.bucket,
-                TaskStatusBucket::Overdue | TaskStatusBucket::DueToday | TaskStatusBucket::Upcoming
-            )
-        })
         .take(limit)
         .map(|t| {
             let area_name = t
@@ -142,6 +151,23 @@ pub async fn summary(
         generated_at: now,
         overdue_count,
         due_today_count,
+        total_count,
         items,
     }))
+}
+
+fn in_view(view: WidgetView, t: &TaskWithProjection) -> bool {
+    let bucket = t.projection.bucket;
+    match view {
+        WidgetView::Today => matches!(
+            bucket,
+            TaskStatusBucket::Overdue | TaskStatusBucket::DueToday | TaskStatusBucket::Upcoming
+        ),
+        WidgetView::Scheduled => {
+            t.projection.next_due_date.is_some() && bucket != TaskStatusBucket::Completed
+        }
+        WidgetView::Anytime => {
+            matches!(bucket, TaskStatusBucket::Anytime | TaskStatusBucket::Fresh)
+        }
+    }
 }

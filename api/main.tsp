@@ -600,6 +600,13 @@ enum WidgetScope {
   household,
 }
 
+/** Which list a widget shows; mirrors the app's Today and Upcoming tabs. */
+enum WidgetView {
+  today,
+  scheduled,
+  anytime,
+}
+
 model WidgetTaskItem {
   id: string;
   title: string;
@@ -615,6 +622,10 @@ model WidgetSummary {
   generatedAt: utcDateTime;
   overdueCount: int32;
   dueTodayCount: int32;
+
+  /** Tasks matching the view before `limit` was applied. */
+  totalCount: int32;
+
   items: WidgetTaskItem[];
 }
 
@@ -844,6 +855,7 @@ interface Rules {
 interface Widget {
   @get summary(
     @query scope?: WidgetScope,
+    @query view?: WidgetView,
     @query areaId?: string,
     @query limit?: int32,
   ): WidgetSummary | ApiError;

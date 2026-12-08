@@ -1,7 +1,5 @@
 package dev.sargunv.horologia.shared.storage
 
-import dev.sargunv.horologia.shared.model.WidgetSummary
-
 const val DEFAULT_SERVER_URL = "https://horologia.home.sargunv.dev"
 const val MOBILE_REDIRECT_URI = "horologia://auth/callback"
 const val APP_GROUP_ID = "group.dev.sargunv.horologia"
@@ -31,12 +29,16 @@ class InMemoryAppPreferences(private var stewardEnabled: Boolean = true) : AppPr
   }
 }
 
+/**
+ * Lets the app nudge its home screen widgets after data changes or sign-in/out. Widgets fetch their
+ * own data with the stored credentials, so this carries no payload.
+ */
 interface WidgetBridge {
-  fun syncWidget(summary: WidgetSummary)
+  fun requestRefresh()
 }
 
 object NoOpWidgetBridge : WidgetBridge {
-  override fun syncWidget(summary: WidgetSummary) = Unit
+  override fun requestRefresh() = Unit
 }
 
 data class PlatformInfo(

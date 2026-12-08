@@ -2,9 +2,6 @@
 
 package dev.sargunv.horologia.ios
 
-import dev.sargunv.horologia.shared.model.WidgetSummary
-import dev.sargunv.horologia.shared.network.HorologiaJson
-import dev.sargunv.horologia.shared.storage.APP_GROUP_ID
 import dev.sargunv.horologia.shared.storage.AppPreferences
 import dev.sargunv.horologia.shared.storage.CredentialStore
 import dev.sargunv.horologia.shared.storage.DEFAULT_SERVER_URL
@@ -49,7 +46,6 @@ import platform.UIKit.UIDevice
 private const val KEY_SERVER_URL = "horologia.serverUrl"
 private const val KEYCHAIN_SERVICE = "dev.sargunv.horologia.auth"
 private const val KEYCHAIN_ACCOUNT = "bearerToken"
-private const val WIDGET_SUMMARY_KEY = "horologia.widgetSummaryJson"
 private const val KEY_STEWARD_ENABLED = "horologia.stewardEnabled"
 
 /** Device-local UI preferences backed by standard NSUserDefaults. */
@@ -145,13 +141,7 @@ class IosCredentialStore : CredentialStore {
 }
 
 class IosWidgetBridge(private val onReloadRequested: () -> Unit) : WidgetBridge {
-  override fun syncWidget(summary: WidgetSummary) {
-    val encoded = HorologiaJson.encodeToString(summary)
-    val groupDefaults = NSUserDefaults(suiteName = APP_GROUP_ID)
-    groupDefaults.setObject(encoded, forKey = WIDGET_SUMMARY_KEY)
-    groupDefaults.synchronize()
-    onReloadRequested()
-  }
+  override fun requestRefresh() = onReloadRequested()
 }
 
 fun iosPlatformInfo(): PlatformInfo {

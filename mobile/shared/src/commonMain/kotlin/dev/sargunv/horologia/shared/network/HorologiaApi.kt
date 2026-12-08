@@ -198,8 +198,18 @@ class HorologiaApi(
     requestUnit { client.delete("$baseUrl/away-periods/$id") }
   }
 
-  suspend fun getWidgetSummary(scope: WidgetScope = WidgetScope.MINE): WidgetSummary = request {
-    client.get("$baseUrl/widget") { parameter("scope", scope.name.lowercase()) }
+  suspend fun getWidgetSummary(
+    scope: WidgetScope,
+    view: WidgetView,
+    areaId: String? = null,
+    limit: Int? = null,
+  ): WidgetSummary = request {
+    client.get("$baseUrl/widget") {
+      parameter("scope", scope.name.lowercase())
+      parameter("view", view.name.lowercase())
+      areaId?.let { parameter("areaId", it) }
+      limit?.let { parameter("limit", it) }
+    }
   }
 
   // Steward

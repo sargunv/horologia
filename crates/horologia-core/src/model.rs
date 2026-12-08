@@ -496,6 +496,19 @@ pub enum WidgetScope {
     Household,
 }
 
+/// Which list a widget shows. Mirrors the mobile app's Today and Upcoming tabs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetView {
+    /// Overdue, due today, then coming up soon.
+    #[default]
+    Today,
+    /// Everything with a next due date, soonest first.
+    Scheduled,
+    /// Unscheduled tasks that can be done any time.
+    Anytime,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetTaskItem {
@@ -515,6 +528,8 @@ pub struct WidgetSummary {
     pub generated_at: DateTime<Utc>,
     pub overdue_count: i32,
     pub due_today_count: i32,
+    /// Number of tasks matching the view before `limit` was applied.
+    pub total_count: i32,
     pub items: Vec<WidgetTaskItem>,
 }
 

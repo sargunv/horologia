@@ -72,6 +72,7 @@ class HorologiaRepository(
 
   fun clear() {
     _data.value = HorologiaDataState()
+    widgetBridge.requestRefresh()
   }
 
   private fun requireApi(): HorologiaApi =
@@ -98,14 +99,12 @@ class HorologiaRepository(
         val usersDeferred = async { runCatching { api.listUsers() }.getOrNull() }
         val householdDeferred = async { runCatching { api.getHousehold() }.getOrNull() }
         val awayDeferred = async { runCatching { api.listAwayPeriods() }.getOrNull() }
-        val widgetDeferred = async { runCatching { api.getWidgetSummary() }.getOrNull() }
 
         val tasks = tasksDeferred.await()
         val areas = areasDeferred.await()
         val users = usersDeferred.await()
         val household = householdDeferred.await()
         val away = awayDeferred.await()
-        val widget = widgetDeferred.await()
 
         _data.update { prev ->
           prev.copy(
@@ -120,9 +119,7 @@ class HorologiaRepository(
             errorMessage = null,
           )
         }
-        if (widget != null) {
-          widgetBridge.syncWidget(widget)
-        }
+        widgetBridge.requestRefresh()
       }
     } catch (err: Throwable) {
       _data.update {
@@ -133,11 +130,6 @@ class HorologiaRepository(
         )
       }
     }
-  }
-
-  suspend fun syncWidgetOnly() {
-    val api = apiProvider() ?: return
-    runCatching { api.getWidgetSummary() }.onSuccess { widgetBridge.syncWidget(it) }
   }
 
   suspend fun createTask(body: TaskCreate): TaskWithProjection {
@@ -256,11 +248,9 @@ class HorologiaRepository(
     coroutineScope {
       val t = async { runCatching { api.listTasks(includePaused = true) }.getOrNull() }
       val a = async { runCatching { api.listAreas() }.getOrNull() }
-      val w = async { runCatching { api.getWidgetSummary() }.getOrNull() }
-      awaitAll(t, a, w)
+      awaitAll(t, a)
       val tasks = t.await()
       val areas = a.await()
-      val widget = w.await()
       _data.update { prev ->
         prev.copy(
           tasks = tasks ?: prev.tasks,
@@ -268,9 +258,7 @@ class HorologiaRepository(
           hasLoadedTasks = prev.hasLoadedTasks || tasks != null,
         )
       }
-      if (widget != null) {
-        widgetBridge.syncWidget(widget)
-      }
+      widgetBridge.requestRefresh()
     }
   }
 }

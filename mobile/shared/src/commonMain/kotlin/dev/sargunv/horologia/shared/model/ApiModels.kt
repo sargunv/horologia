@@ -378,6 +378,13 @@ enum class WidgetScope {
 }
 
 @Serializable
+enum class WidgetView {
+  @SerialName("today") TODAY,
+  @SerialName("scheduled") SCHEDULED,
+  @SerialName("anytime") ANYTIME,
+}
+
+@Serializable
 data class WidgetTaskItem(
   val id: String,
   val title: String,
@@ -394,6 +401,7 @@ data class WidgetSummary(
   val generatedAt: String,
   val overdueCount: Int,
   val dueTodayCount: Int,
+  val totalCount: Int,
   val items: List<WidgetTaskItem> = emptyList(),
 )
 

@@ -1153,7 +1153,8 @@ def on_day_tick(ctx, date):
         .await;
     assert_eq!(status, StatusCode::OK);
     let widget_mine: WidgetSummary = parse_json(&body);
-    // Alice's `scope=mine` includes Alice's tasks + unassigned tasks, excludes Bob's fixed task
+    // Alice's `scope=mine` matches the app's Mine filter: only tasks assigned to Alice, so
+    // neither Bob's fixed task nor the unassigned daily check.
     assert!(
         !widget_mine
             .items
@@ -1161,7 +1162,7 @@ def on_day_tick(ctx, date):
             .any(|i| i.id == fresh_sheets.task.id)
     );
     assert!(
-        widget_mine
+        !widget_mine
             .items
             .iter()
             .any(|i| i.title.starts_with("Daily check"))

@@ -47,13 +47,7 @@ private const val KEY_SUMMARY_JSON = "summary_json"
 class AndroidWidgetBridge(private val context: Context) : WidgetBridge {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-  override fun syncWidget(summary: WidgetSummary) {
-    val encoded = HorologiaJson.encodeToString(summary)
-    context.applicationContext
-      .getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE)
-      .edit()
-      .putString(KEY_SUMMARY_JSON, encoded)
-      .apply()
+  override fun requestRefresh() {
     scope.launch { runCatching { HorologiaDueWidget().updateAll(context.applicationContext) } }
   }
 }
