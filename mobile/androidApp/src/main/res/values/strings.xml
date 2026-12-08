@@ -10,6 +10,7 @@
   <string name="widget_refresh">Refresh</string>
   <string name="widget_complete_task">Complete %1$s</string>
   <string name="widget_more">+%1$d more</string>
+  <string name="widget_due_count">%1$d due</string>
   <string name="widget_signed_out_title">Sign in to see your tasks</string>
   <string name="widget_open_app">Open Horologia</string>
   <string name="widget_error_title">Can\'t reach your server</string>
