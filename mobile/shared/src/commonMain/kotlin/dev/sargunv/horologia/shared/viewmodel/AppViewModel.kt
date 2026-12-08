@@ -12,7 +12,9 @@ import dev.sargunv.horologia.shared.network.userMessage
 import dev.sargunv.horologia.shared.repository.HorologiaRepository
 import dev.sargunv.horologia.shared.repository.ToastMessage
 import dev.sargunv.horologia.shared.repository.ToastTone
+import dev.sargunv.horologia.shared.storage.AppPreferences
 import dev.sargunv.horologia.shared.storage.CredentialStore
+import dev.sargunv.horologia.shared.storage.InMemoryAppPreferences
 import dev.sargunv.horologia.shared.storage.MOBILE_REDIRECT_URI
 import dev.sargunv.horologia.shared.storage.NoOpWidgetBridge
 import dev.sargunv.horologia.shared.storage.PlatformInfo
@@ -44,6 +46,7 @@ data class PendingOidcAuth(val serverUrl: String, val codeVerifier: String, val 
 class AppViewModel(
   private val credentialStore: CredentialStore,
   private val platformInfo: PlatformInfo,
+  private val preferences: AppPreferences = InMemoryAppPreferences(),
   widgetBridge: WidgetBridge = NoOpWidgetBridge,
   private val httpEngineFactory: (() -> HttpClientEngine)? = null,
 ) : ViewModel() {
@@ -58,6 +61,16 @@ class AppViewModel(
   val auth: StateFlow<AuthUiState> = _auth.asStateFlow()
 
   val toast: StateFlow<ToastMessage?> = repository.toast
+
+  private val _stewardEnabled = MutableStateFlow(preferences.isStewardEnabled())
+
+  /** Whether the Steward tab is shown. A device-local preference toggled from Settings. */
+  val stewardEnabled: StateFlow<Boolean> = _stewardEnabled.asStateFlow()
+
+  fun setStewardEnabled(enabled: Boolean) {
+    preferences.setStewardEnabled(enabled)
+    _stewardEnabled.value = enabled
+  }
 
   private val _pendingDeepLinkTaskId = MutableStateFlow<String?>(null)
   val pendingDeepLinkTaskId: StateFlow<String?> = _pendingDeepLinkTaskId.asStateFlow()

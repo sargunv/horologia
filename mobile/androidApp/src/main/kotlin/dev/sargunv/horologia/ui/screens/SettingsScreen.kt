@@ -51,6 +51,7 @@ import dev.sargunv.horologia.ui.designsystem.HorologiaKeyValueRow
 import dev.sargunv.horologia.ui.designsystem.HorologiaScreenColumn
 import dev.sargunv.horologia.ui.designsystem.HorologiaSection
 import dev.sargunv.horologia.ui.designsystem.HorologiaSpacing
+import dev.sargunv.horologia.ui.designsystem.HorologiaToggleRow
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -149,6 +150,16 @@ fun SettingsScreen(
           Spacer(Modifier.size(HorologiaSpacing.sm))
           Text("Add away period")
         }
+      }
+
+      HorologiaSection(title = "Features") {
+        HorologiaToggleRow(
+          label = "Show Steward",
+          description =
+            "Hides the Steward tab on this device. Your server's Steward is unaffected.",
+          checked = state.stewardEnabled,
+          onCheckedChange = settingsViewModel::setStewardEnabled,
+        )
       }
 
       FilledTonalButton(

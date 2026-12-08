@@ -16,6 +16,21 @@ interface CredentialStore {
   fun clearToken()
 }
 
+/** Device-local UI preferences that are not tied to the signed-in account. */
+interface AppPreferences {
+  fun isStewardEnabled(): Boolean
+
+  fun setStewardEnabled(enabled: Boolean)
+}
+
+class InMemoryAppPreferences(private var stewardEnabled: Boolean = true) : AppPreferences {
+  override fun isStewardEnabled(): Boolean = stewardEnabled
+
+  override fun setStewardEnabled(enabled: Boolean) {
+    stewardEnabled = enabled
+  }
+}
+
 interface WidgetBridge {
   fun syncWidget(summary: WidgetSummary)
 }

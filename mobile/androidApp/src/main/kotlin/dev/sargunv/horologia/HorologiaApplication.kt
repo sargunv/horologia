@@ -2,6 +2,7 @@ package dev.sargunv.horologia
 
 import android.app.Application
 import android.os.Build
+import dev.sargunv.horologia.platform.AndroidAppPreferences
 import dev.sargunv.horologia.platform.AndroidCredentialStore
 import dev.sargunv.horologia.shared.storage.PlatformInfo
 import dev.sargunv.horologia.shared.viewmodel.AppViewModel
@@ -23,6 +24,7 @@ class HorologiaApplication : Application() {
             appVersion = BuildConfig.VERSION_NAME,
             deviceLabel = "Mobile · $model",
           ),
+        preferences = AndroidAppPreferences(this),
         widgetBridge = AndroidWidgetBridge(this),
       )
   }

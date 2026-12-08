@@ -25,6 +25,7 @@ data class SettingsUiState(
   val serverHostDisplay: String = "",
   val webSettingsUrl: String = "",
   val awayPeriods: List<AwayPeriod> = emptyList(),
+  val stewardEnabled: Boolean = true,
 )
 
 data class AddAwayUiState(
@@ -40,10 +41,12 @@ data class AddAwayUiState(
 class SettingsViewModel(
   private val repository: HorologiaRepository,
   authState: StateFlow<AuthUiState>,
+  stewardEnabled: StateFlow<Boolean>,
+  private val onSetStewardEnabled: (Boolean) -> Unit,
 ) : ViewModel() {
 
   val uiState: StateFlow<SettingsUiState> =
-    combine(repository.data, authState) { data, auth ->
+    combine(repository.data, authState, stewardEnabled) { data, auth, steward ->
         val normalized = normalizeServerUrl(auth.serverUrl)
         SettingsUiState(
           userDisplayName = auth.user?.displayName ?: auth.user?.username ?: "Member",
@@ -53,9 +56,12 @@ class SettingsViewModel(
             normalized.removePrefix("https://").removePrefix("http://").trimEnd('/'),
           webSettingsUrl = if (normalized.isNotEmpty()) "$normalized/settings" else "",
           awayPeriods = data.awayPeriods.sortedBy { it.startDate },
+          stewardEnabled = steward,
         )
       }
       .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsUiState())
+
+  fun setStewardEnabled(enabled: Boolean) = onSetStewardEnabled(enabled)
 
   private val _addAway = MutableStateFlow(AddAwayUiState())
   val addAway: StateFlow<AddAwayUiState> = _addAway.asStateFlow()

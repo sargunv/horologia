@@ -5,6 +5,7 @@ package dev.sargunv.horologia.ios
 import dev.sargunv.horologia.shared.model.WidgetSummary
 import dev.sargunv.horologia.shared.network.HorologiaJson
 import dev.sargunv.horologia.shared.storage.APP_GROUP_ID
+import dev.sargunv.horologia.shared.storage.AppPreferences
 import dev.sargunv.horologia.shared.storage.CredentialStore
 import dev.sargunv.horologia.shared.storage.DEFAULT_SERVER_URL
 import dev.sargunv.horologia.shared.storage.PlatformInfo
@@ -49,6 +50,19 @@ private const val KEY_SERVER_URL = "horologia.serverUrl"
 private const val KEYCHAIN_SERVICE = "dev.sargunv.horologia.auth"
 private const val KEYCHAIN_ACCOUNT = "bearerToken"
 private const val WIDGET_SUMMARY_KEY = "horologia.widgetSummaryJson"
+private const val KEY_STEWARD_ENABLED = "horologia.stewardEnabled"
+
+/** Device-local UI preferences backed by standard NSUserDefaults. */
+class IosAppPreferences : AppPreferences {
+  private val defaults = NSUserDefaults.standardUserDefaults
+
+  override fun isStewardEnabled(): Boolean =
+    defaults.objectForKey(KEY_STEWARD_ENABLED) == null || defaults.boolForKey(KEY_STEWARD_ENABLED)
+
+  override fun setStewardEnabled(enabled: Boolean) {
+    defaults.setBool(enabled, forKey = KEY_STEWARD_ENABLED)
+  }
+}
 
 class IosCredentialStore : CredentialStore {
   private val defaults = NSUserDefaults.standardUserDefaults

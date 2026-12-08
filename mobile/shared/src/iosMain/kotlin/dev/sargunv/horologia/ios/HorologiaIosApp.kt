@@ -27,6 +27,7 @@ object HorologiaIosBridge {
     AppViewModel(
       credentialStore = IosCredentialStore(),
       platformInfo = iosPlatformInfo(),
+      preferences = IosAppPreferences(),
       widgetBridge = IosWidgetBridge { onReloadWidgets() },
     )
   }
@@ -223,7 +224,14 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
   val upcomingViewModel = remember(appViewModel) { UpcomingViewModel(appViewModel.repository) }
   val areasViewModel = remember(appViewModel) { AreasViewModel(appViewModel.repository) }
   val settingsViewModel =
-    remember(appViewModel) { SettingsViewModel(appViewModel.repository, appViewModel.auth) }
+    remember(appViewModel) {
+      SettingsViewModel(
+        appViewModel.repository,
+        appViewModel.auth,
+        appViewModel.stewardEnabled,
+        appViewModel::setStewardEnabled,
+      )
+    }
   val stewardViewModel = remember(appViewModel) { StewardViewModel(appViewModel.repository) }
 
   var activeTab by remember { mutableStateOf(IosTab.TODAY) }
@@ -234,6 +242,11 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
   var showNewTask by remember { mutableStateOf(false) }
   var showSettings by remember { mutableStateOf(false) }
   var showStewardHistory by remember { mutableStateOf(false) }
+  val stewardEnabled by appViewModel.stewardEnabled.collectAsState()
+
+  LaunchedEffect(stewardEnabled) {
+    if (!stewardEnabled && activeTab == IosTab.STEWARD) activeTab = IosTab.TODAY
+  }
 
   LaunchedEffect(pendingDeepLink) {
     val id = pendingDeepLink ?: return@LaunchedEffect
@@ -408,30 +421,31 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
     }
 
     // Steward tab
-    Tab("Steward", systemImage = SFSymbol.sparkles, value = IosTab.STEWARD) {
-      val state by stewardViewModel.uiState.collectAsState()
-      NavigationStack {
-        StewardIosView(
-          state = state,
-          showHistory = showStewardHistory,
-          onShowHistoryChange = { showStewardHistory = it },
-          onSelectSession = {
-            showStewardHistory = false
-            stewardViewModel.selectSession(it)
-          },
-          onNewConversation = {
-            showStewardHistory = false
-            stewardViewModel.startNewConversation()
-          },
-          onDraftChange = stewardViewModel::setDraft,
-          onSend = { stewardViewModel.sendMessage(it) },
-          onCancelRun = stewardViewModel::cancelRun,
-          onApproveProposal = stewardViewModel::approveProposal,
-          onDismissProposal = stewardViewModel::dismissProposal,
-          onRefresh = stewardViewModel::refresh,
-        )
+    if (stewardEnabled)
+      Tab("Steward", systemImage = SFSymbol.sparkles, value = IosTab.STEWARD) {
+        val state by stewardViewModel.uiState.collectAsState()
+        NavigationStack {
+          StewardIosView(
+            state = state,
+            showHistory = showStewardHistory,
+            onShowHistoryChange = { showStewardHistory = it },
+            onSelectSession = {
+              showStewardHistory = false
+              stewardViewModel.selectSession(it)
+            },
+            onNewConversation = {
+              showStewardHistory = false
+              stewardViewModel.startNewConversation()
+            },
+            onDraftChange = stewardViewModel::setDraft,
+            onSend = { stewardViewModel.sendMessage(it) },
+            onCancelRun = stewardViewModel::cancelRun,
+            onApproveProposal = stewardViewModel::approveProposal,
+            onDismissProposal = stewardViewModel::dismissProposal,
+            onRefresh = stewardViewModel::refresh,
+          )
+        }
       }
-    }
   }
 }
 
@@ -1310,6 +1324,20 @@ private fun SettingsIosSheet(
           showAddAway = true
         }
       }
+
+      Section(
+        content = {
+          Toggle(
+            "Show Steward",
+            isOn = state.stewardEnabled,
+            onIsOnChange = settingsViewModel::setStewardEnabled,
+          )
+        },
+        header = { Text("Features") },
+        footer = {
+          Text("Hides the Steward tab on this device. Your server's Steward is unaffected.")
+        },
+      )
 
       Section {
         Button("Sign out", role = ButtonRole.destructive) { confirmSignOut = true }

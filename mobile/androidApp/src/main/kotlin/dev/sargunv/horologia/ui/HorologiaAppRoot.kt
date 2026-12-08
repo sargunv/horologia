@@ -161,12 +161,24 @@ private fun AuthenticatedApp(
   val upcomingViewModel = remember(appViewModel) { UpcomingViewModel(appViewModel.repository) }
   val areasViewModel = remember(appViewModel) { AreasViewModel(appViewModel.repository) }
   val settingsViewModel =
-    remember(appViewModel) { SettingsViewModel(appViewModel.repository, appViewModel.auth) }
+    remember(appViewModel) {
+      SettingsViewModel(
+        appViewModel.repository,
+        appViewModel.auth,
+        appViewModel.stewardEnabled,
+        appViewModel::setStewardEnabled,
+      )
+    }
   val stewardViewModel = remember(appViewModel) { StewardViewModel(appViewModel.repository) }
 
   val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Tabs) }
   var activeTab by rememberSaveable { mutableStateOf(MainTab.TODAY) }
   var stewardHistoryOpen by remember { mutableStateOf(false) }
+  val stewardEnabled by appViewModel.stewardEnabled.collectAsState()
+
+  LaunchedEffect(stewardEnabled) {
+    if (!stewardEnabled && activeTab == MainTab.STEWARD) activeTab = MainTab.TODAY
+  }
 
   LaunchedEffect(pendingDeepLinkTaskId) {
     val taskId = pendingDeepLinkTaskId ?: return@LaunchedEffect
@@ -201,6 +213,7 @@ private fun AuthenticatedApp(
               upcomingViewModel = upcomingViewModel,
               areasViewModel = areasViewModel,
               stewardViewModel = stewardViewModel,
+              stewardEnabled = stewardEnabled,
               stewardHistoryOpen = stewardHistoryOpen,
               onStewardHistoryOpenChange = { stewardHistoryOpen = it },
               onOpenTask = { id -> backStack.add(AppRoute.TaskDetail(id)) },
@@ -282,6 +295,7 @@ private fun MainTabsScaffold(
   upcomingViewModel: UpcomingViewModel,
   areasViewModel: AreasViewModel,
   stewardViewModel: StewardViewModel,
+  stewardEnabled: Boolean,
   stewardHistoryOpen: Boolean,
   onStewardHistoryOpenChange: (Boolean) -> Unit,
   onOpenTask: (String) -> Unit,
@@ -328,20 +342,22 @@ private fun MainTabsScaffold(
     },
     bottomBar = {
       NavigationBar {
-        MainTab.entries.forEach { tab ->
-          val selected = tab == activeTab
-          NavigationBarItem(
-            selected = selected,
-            onClick = { onSelectTab(tab) },
-            icon = {
-              Icon(
-                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                contentDescription = tab.label,
-              )
-            },
-            label = { Text(tab.label) },
-          )
-        }
+        MainTab.entries
+          .filter { stewardEnabled || it != MainTab.STEWARD }
+          .forEach { tab ->
+            val selected = tab == activeTab
+            NavigationBarItem(
+              selected = selected,
+              onClick = { onSelectTab(tab) },
+              icon = {
+                Icon(
+                  imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                  contentDescription = tab.label,
+                )
+              },
+              label = { Text(tab.label) },
+            )
+          }
       }
     },
     floatingActionButton = {
