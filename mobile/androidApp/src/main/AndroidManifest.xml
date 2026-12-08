@@ -31,8 +31,20 @@
       </intent-filter>
     </activity>
 
+    <activity
+      android:name=".widget.TasksWidgetConfigActivity"
+      android:excludeFromRecents="true"
+      android:exported="true"
+      android:label="@string/widget_config_title"
+      android:taskAffinity=""
+    >
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+      </intent-filter>
+    </activity>
+
     <receiver
-      android:name=".widget.HorologiaDueWidgetReceiver"
+      android:name=".widget.TasksWidgetReceiver"
       android:exported="true"
       android:label="@string/widget_name"
     >
@@ -41,7 +53,7 @@
       </intent-filter>
       <meta-data
         android:name="android.appwidget.provider"
-        android:resource="@xml/horologia_due_widget_info"
+        android:resource="@xml/tasks_widget_info"
       />
     </receiver>
   </application>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Targets 3x2 cells and resizes down to 2x2. Android 12+ starts new widgets on the defaults
+  (configuration_optional) and offers the config activity from the long-press menu
+  (reconfigurable). updatePeriodMillis is the system minimum, so day rollovers ("Today" turning
+  into "1d late") show up without opening the app.
+-->
+<appwidget-provider
+  xmlns:android="http://schemas.android.com/apk/res/android"
+  android:configure="dev.sargunv.horologia.widget.TasksWidgetConfigActivity"
+  android:description="@string/widget_description"
+  android:initialLayout="@layout/glance_default_loading_layout"
+  android:minHeight="110dp"
+  android:minResizeHeight="110dp"
+  android:minResizeWidth="110dp"
+  android:minWidth="180dp"
+  android:previewLayout="@layout/widget_tasks_preview"
+  android:resizeMode="horizontal|vertical"
+  android:targetCellHeight="2"
+  android:targetCellWidth="3"
+  android:updatePeriodMillis="1800000"
+  android:widgetCategory="home_screen"
+  android:widgetFeatures="reconfigurable|configuration_optional"
+/>

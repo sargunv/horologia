@@ -7,6 +7,7 @@ import dev.sargunv.horologia.platform.AndroidCredentialStore
 import dev.sargunv.horologia.shared.storage.PlatformInfo
 import dev.sargunv.horologia.shared.viewmodel.AppViewModel
 import dev.sargunv.horologia.widget.AndroidWidgetBridge
+import dev.sargunv.horologia.widget.TasksWidgetPreviews
 
 class HorologiaApplication : Application() {
   lateinit var appViewModel: AppViewModel
@@ -27,5 +28,6 @@ class HorologiaApplication : Application() {
         preferences = AndroidAppPreferences(this),
         widgetBridge = AndroidWidgetBridge(this),
       )
+    TasksWidgetPreviews.publishIfNeeded(this)
   }
 }
