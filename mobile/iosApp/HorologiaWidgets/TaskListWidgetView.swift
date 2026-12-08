@@ -103,6 +103,7 @@ struct TaskListWidgetView: View {
                             .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
+                            .invalidatableContent()
                     }
 
                     FittingTaskList(items: summary.items, totalCount: summary.totalCount, spacing: 4)

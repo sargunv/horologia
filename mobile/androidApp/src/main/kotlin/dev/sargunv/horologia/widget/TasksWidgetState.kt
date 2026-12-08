@@ -119,6 +119,7 @@ private object Keys {
   val fetchedAt = longPreferencesKey("fetched_at")
   val lastAttempt = longPreferencesKey("last_attempt")
   val pending = stringSetPreferencesKey("pending_task_ids")
+  val appliedRequestStart = longPreferencesKey("applied_request_start")
 }
 
 /** Reads and writes per-widget Glance state and fetches widget data with the app's credentials. */
@@ -156,13 +157,16 @@ object TasksWidgetStore {
   /**
    * Fetches this widget's view and stores the result. On failure the last good summary is kept and
    * the error is recorded alongside it. A result for a query the widget has since been reconfigured
-   * away from is dropped, so a slower, older fetch can't overwrite the new view.
+   * away from is dropped, so a slower, older fetch can't overwrite the new view, and so is any
+   * result from a request that started before the one already applied (e.g. a startup refresh
+   * landing after the refresh that followed a completion).
    */
   suspend fun refresh(
     context: Context,
     glanceId: GlanceId,
     resolvedTaskIds: Set<String> = emptySet(),
   ) {
+    val startedAt = System.currentTimeMillis()
     val config = read(context, glanceId).config
     val api = createWidgetApi(context)
     val result: Result<WidgetSummary>? = api?.use {
@@ -180,8 +184,10 @@ object TasksWidgetStore {
       result == null || (result.exceptionOrNull() as? HorologiaApiException)?.status == 401
     updateAppWidgetState(context, glanceId) { prefs ->
       prefs[Keys.pending] = prefs[Keys.pending].orEmpty() - resolvedTaskIds
+      if (startedAt < (prefs[Keys.appliedRequestStart] ?: 0L)) return@updateAppWidgetState
       val superseded = TasksWidgetConfig.from(prefs).queryKey != config.queryKey
       if (!signedOut && superseded) return@updateAppWidgetState
+      prefs[Keys.appliedRequestStart] = startedAt
       val now = System.currentTimeMillis()
       prefs[Keys.lastAttempt] = now
       when {

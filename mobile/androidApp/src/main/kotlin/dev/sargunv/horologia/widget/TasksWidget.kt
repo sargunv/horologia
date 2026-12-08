@@ -15,6 +15,7 @@ import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.provideContent
 import androidx.glance.currentState
 import androidx.glance.state.PreferencesGlanceStateDefinition
+import androidx.work.ExistingWorkPolicy
 import dev.sargunv.horologia.BuildConfig
 import dev.sargunv.horologia.shared.model.TaskStatusBucket
 import dev.sargunv.horologia.shared.model.WidgetScope
@@ -48,9 +49,11 @@ class TasksWidget : GlanceAppWidget() {
     launch {
       val snapshot = TasksWidgetStore.read(context, id)
       if (snapshot.needsRefresh(System.currentTimeMillis(), FRESH_FOR_MILLIS)) {
+        // KEEP: a routine update must not cancel a fetch that's already running.
         TasksWidgetRefreshWorker.enqueue(
           context,
           GlanceAppWidgetManager(context).getAppWidgetId(id),
+          ExistingWorkPolicy.KEEP,
         )
       }
     }

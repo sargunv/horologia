@@ -59,8 +59,15 @@ class TasksWidgetRefreshWorker(context: Context, params: WorkerParameters) :
   companion object {
     private const val KEY_APP_WIDGET_ID = "app_widget_id"
 
-    /** Refreshes all widgets, or only [appWidgetId] when given. */
-    fun enqueue(context: Context, appWidgetId: Int? = null) {
+    /**
+     * Refreshes all widgets, or only [appWidgetId] when given. [policy] REPLACE (the default)
+     * restarts a running fetch, which a reconfiguration or manual refresh needs.
+     */
+    fun enqueue(
+      context: Context,
+      appWidgetId: Int? = null,
+      policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE,
+    ) {
       val request =
         OneTimeWorkRequestBuilder<TasksWidgetRefreshWorker>()
           .apply {
@@ -70,7 +77,7 @@ class TasksWidgetRefreshWorker(context: Context, params: WorkerParameters) :
       WorkManager.getInstance(context)
         .enqueueUniqueWork(
           "tasks-widget-refresh-${appWidgetId ?: "all"}",
-          ExistingWorkPolicy.REPLACE,
+          policy,
           request,
         )
     }
@@ -132,8 +139,12 @@ class CompleteTaskAction : ActionCallback {
     val taskId = parameters[TaskIdKey] ?: return
     if (parameters[ToggleableStateKey] == false) return
     val completedAt = Instant.now().toString()
-    TasksWidgetStore.setPending(context, glanceId, taskId, pending = true)
-    TasksWidget().update(context, glanceId)
+    // Mark it on every widget, since sibling widgets may show the same task.
+    val widget = TasksWidget()
+    GlanceAppWidgetManager(context).getGlanceIds(TasksWidget::class.java).forEach { id ->
+      TasksWidgetStore.setPending(context, id, taskId, pending = true)
+      widget.update(context, id)
+    }
     CompleteTaskWorker.enqueue(context, taskId, completedAt)
   }
 
