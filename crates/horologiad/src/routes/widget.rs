@@ -38,7 +38,7 @@ pub struct WidgetQuery {
 /// View semantics (matching the app's lists; paused tasks never appear):
 /// - `today` (default): overdue, due today, then coming up soon.
 /// - `scheduled`: every task with a next due date, overdue first, then soonest due.
-/// - `anytime`: unscheduled anytime and fresh tasks.
+/// - `anytime`: unscheduled tasks (recurring tasks between cycles are in `scheduled`).
 pub async fn summary(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
@@ -107,7 +107,8 @@ pub async fn summary(
         .count() as i32;
 
     let view = query.view.unwrap_or_default();
-    projected.retain(|t| !t.task.paused && in_view(view, t));
+    // Paused tasks project to the `Paused` bucket with no due date, so no view matches them.
+    projected.retain(|t| in_view(view, t));
     sort_projected_tasks(&mut projected);
     if view == WidgetView::Scheduled {
         // Overdue first, then by date, keeping the dueness order within each day.
@@ -166,8 +167,6 @@ fn in_view(view: WidgetView, t: &TaskWithProjection) -> bool {
         WidgetView::Scheduled => {
             t.projection.next_due_date.is_some() && bucket != TaskStatusBucket::Completed
         }
-        WidgetView::Anytime => {
-            matches!(bucket, TaskStatusBucket::Anytime | TaskStatusBucket::Fresh)
-        }
+        WidgetView::Anytime => bucket == TaskStatusBucket::Anytime,
     }
 }

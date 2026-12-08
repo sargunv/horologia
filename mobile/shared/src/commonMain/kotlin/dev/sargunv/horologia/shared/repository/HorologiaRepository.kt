@@ -119,7 +119,6 @@ class HorologiaRepository(
             errorMessage = null,
           )
         }
-        widgetBridge.requestRefresh()
       }
     } catch (err: Throwable) {
       _data.update {
@@ -129,6 +128,10 @@ class HorologiaRepository(
           errorMessage = err.userMessage(),
         )
       }
+    } finally {
+      // Also on failure: after sign-in, widgets must pick up the new credentials even if this
+      // fetch failed.
+      widgetBridge.requestRefresh()
     }
   }
 
