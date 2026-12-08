@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -287,7 +289,7 @@ fun HorologiaKeyValueRow(label: String, value: String, modifier: Modifier = Modi
   }
 }
 
-/** Standardized label + optional description + Switch row. */
+/** Standardized label + optional description + Switch row; the whole row toggles. */
 @Composable
 fun HorologiaToggleRow(
   label: String,
@@ -299,7 +301,10 @@ fun HorologiaToggleRow(
   Row(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(HorologiaSpacing.md),
-    modifier = modifier.fillMaxWidth(),
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
   ) {
     Column(
       verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -318,7 +323,7 @@ fun HorologiaToggleRow(
         )
       }
     }
-    Switch(checked = checked, onCheckedChange = onCheckedChange)
+    Switch(checked = checked, onCheckedChange = null)
   }
 }
 
