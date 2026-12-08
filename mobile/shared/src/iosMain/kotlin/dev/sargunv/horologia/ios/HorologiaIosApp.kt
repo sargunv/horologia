@@ -324,13 +324,16 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
           onRefresh = { todayViewModel.refresh() },
           onOpenTask = { id -> todayPath = todayPath + IosRoute.TaskDetail(id) },
           onTaskAction = todayViewModel::perform,
-          toolbarContent = {
-            Button("New task", systemImage = SFSymbol.plus) {
-              newTaskAreaId = null
-              showNewTask = true
-            }
-            Button("Settings", systemImage = SFSymbol.gearshape) { showSettings = true }
-          },
+          toolbarItems =
+            listOf(
+              {
+                Button("New task", systemImage = SFSymbol.plus) {
+                  newTaskAreaId = null
+                  showNewTask = true
+                }
+              },
+              { Button("Settings", systemImage = SFSymbol.gearshape) { showSettings = true } },
+            ),
         )
       }
     }
@@ -378,12 +381,15 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
           onRefresh = { upcomingViewModel.refresh() },
           onOpenTask = { id -> upcomingPath = upcomingPath + IosRoute.TaskDetail(id) },
           onTaskAction = upcomingViewModel::perform,
-          toolbarContent = {
-            Button("New task", systemImage = SFSymbol.plus) {
-              newTaskAreaId = null
-              showNewTask = true
-            }
-          },
+          toolbarItems =
+            listOf(
+              {
+                Button("New task", systemImage = SFSymbol.plus) {
+                  newTaskAreaId = null
+                  showNewTask = true
+                }
+              },
+            ),
         )
       }
     }
@@ -485,9 +491,12 @@ private fun IosRouteDestination(
         onRefresh = { areasViewModel.refresh() },
         onOpenTask = onPushTask,
         onTaskAction = areasViewModel::perform,
-        toolbarContent = {
-          Button("Add task", systemImage = SFSymbol.plus) { onAddTaskInArea(route.areaId) }
-        },
+        toolbarItems =
+          listOf(
+            {
+              Button("Add task", systemImage = SFSymbol.plus) { onAddTaskInArea(route.areaId) }
+            },
+          ),
       )
     }
   }
@@ -514,7 +523,8 @@ private fun <T : Any> TaskListIosView(
   onRefresh: () -> Unit,
   onOpenTask: (String) -> Unit,
   onTaskAction: (TaskWithProjection, TaskAction) -> Unit,
-  toolbarContent: @Composable () -> Unit,
+  /** One trailing `ToolbarItem` per entry; a single item renders only its first child. */
+  toolbarItems: List<@Composable () -> Unit>,
 ) {
   val hasItems = sections.any { it.items.isNotEmpty() }
 
@@ -522,7 +532,11 @@ private fun <T : Any> TaskListIosView(
     modifier =
       Modifier.navigationTitle(title)
         .scrollDismissesKeyboard(ScrollDismissesKeyboardMode.interactively)
-        .toolbarItem(ToolbarItemPlacement.topBarTrailing) { toolbarContent() }
+        .let { base ->
+          toolbarItems.fold(base) { m, item ->
+            m.toolbarItem(ToolbarItemPlacement.topBarTrailing) { item() }
+          }
+        }
         .refreshable { onRefresh() },
   ) {
     if (filterOptions.isNotEmpty() && selectedFilter != null) {
@@ -923,8 +937,9 @@ private fun TaskDetailIosView(
     modifier =
       Modifier.navigationTitle("")
         .toolbarTitleDisplayMode(ToolbarTitleDisplayMode.inline)
-        .toolbarItem(ToolbarItemPlacement.topBarTrailing) {
-          if (state.isDirty) {
+        .let { base ->
+          if (!state.isDirty) return@let base
+          base.toolbarItem(ToolbarItemPlacement.topBarTrailing) {
             Button(
               if (state.isSaving) "Saving…" else "Save",
               modifier = Modifier.disabled(state.title.isBlank() || state.isSaving),
@@ -932,6 +947,8 @@ private fun TaskDetailIosView(
               viewModel.save(onSuccess = {})
             }
           }
+        }
+        .toolbarItem(ToolbarItemPlacement.topBarTrailing) {
           Menu("More", systemImage = SFSymbol.ellipsisCircle) {
             IosTaskManageItems(actions = state.availableActions, onAction = perform)
             if (state.availableActions.hasManageActions) Divider()
@@ -1409,13 +1426,17 @@ private fun StewardIosView(
     spacing = 0.0,
     modifier =
       Modifier.navigationTitle("Steward")
-        .toolbarItem(ToolbarItemPlacement.topBarTrailing) {
-          if (state.status?.enabled == true) {
-            Button("History", systemImage = SFSymbol.clockArrowCirclepath) {
-              onShowHistoryChange(true)
+        .let { base ->
+          if (state.status?.enabled != true) return@let base
+          base
+            .toolbarItem(ToolbarItemPlacement.topBarTrailing) {
+              Button("History", systemImage = SFSymbol.clockArrowCirclepath) {
+                onShowHistoryChange(true)
+              }
             }
-            Button("New", systemImage = SFSymbol.squareAndPencil, action = onNewConversation)
-          }
+            .toolbarItem(ToolbarItemPlacement.topBarTrailing) {
+              Button("New", systemImage = SFSymbol.squareAndPencil, action = onNewConversation)
+            }
         }
         .sheet(isPresented = showHistory, onIsPresentedChange = onShowHistoryChange) {
           NavigationStack {
