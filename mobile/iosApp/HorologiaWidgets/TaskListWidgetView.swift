@@ -1,4 +1,3 @@
-import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -109,12 +108,17 @@ struct TaskListWidgetView: View {
                     FittingTaskList(items: summary.items, totalCount: summary.totalCount, spacing: 4)
                     { item in
                         HStack(spacing: 5) {
-                            DuenessRing(item: item, lineWidth: 1.5)
-                                .frame(width: 10, height: 10)
+                            CompleteButton(
+                                item: item,
+                                size: 13,
+                                lineWidth: 1.5,
+                                hitInsets: EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 4)
+                            )
                             Text(item.title)
                                 .font(.caption.weight(.medium))
                                 .lineLimit(1)
                         }
+                        .invalidatableContent()
                     }
                 } else {
                     message(font: .headline)
@@ -160,6 +164,8 @@ struct TaskListWidgetView: View {
                 if let first = summary.items.first {
                     if entry.view == .today, summary.dueCount > 0 {
                         "\(summary.dueCount) due · \(first.title)"
+                    } else if first.reason.isEmpty {
+                        first.title
                     } else {
                         "\(first.title) · \(first.reason)"
                     }
@@ -239,20 +245,18 @@ private struct FittingTaskList<Row: View>: View {
     }
 }
 
-/// A medium/large row: a circle that completes the task, then the task itself, which opens it.
+/// A medium/large row: a ring that completes the task, then the task itself, which opens it.
 private struct TaskRow: View {
     let item: WidgetTaskItem
 
     var body: some View {
         HStack(spacing: 8) {
-            // WidgetKit reloads the timeline once the intent finishes, which drops the row.
-            Button(intent: CompleteTaskIntent(taskID: item.id)) {
-                DuenessRing(item: item, lineWidth: 1.75)
-                    .frame(width: 18, height: 18)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Complete \(item.title)")
+            CompleteButton(
+                item: item,
+                size: 18,
+                lineWidth: 1.75,
+                hitInsets: EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 6)
+            )
 
             Link(destination: item.deepLink) {
                 HStack(spacing: 6) {
@@ -271,6 +275,37 @@ private struct TaskRow: View {
                 }
             }
         }
+        // Lets the system show the row as pending after a tap, until the reload drops it.
+        .invalidatableContent()
+    }
+}
+
+/// The ring that completes a task. WidgetKit reloads timelines once the intent finishes.
+/// `hitInsets` grow the tap target past the ring without moving it; keep them inside the
+/// surrounding spacing so they don't overlap the row's link.
+private struct CompleteButton: View {
+    let item: WidgetTaskItem
+    let size: CGFloat
+    let lineWidth: CGFloat
+    let hitInsets: EdgeInsets
+
+    var body: some View {
+        Button(intent: CompleteTaskIntent(taskID: item.id)) {
+            DuenessRing(item: item, lineWidth: lineWidth)
+                .frame(width: size, height: size)
+                .padding(hitInsets)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(
+            EdgeInsets(
+                top: -hitInsets.top,
+                leading: -hitInsets.leading,
+                bottom: -hitInsets.bottom,
+                trailing: -hitInsets.trailing
+            )
+        )
+        .accessibilityLabel("Complete \(item.title)")
     }
 }
 

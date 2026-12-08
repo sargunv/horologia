@@ -45,8 +45,8 @@ struct AreaEntity: AppEntity {
     let id: String
     let name: String
 
-    /// Every area. An explicit choice because optional entity pickers can't be cleared.
-    static let all = AreaEntity(id: "", name: "All Areas")
+    /// Every area; the default. Server area IDs are UUIDs, so this can't collide.
+    static let all = AreaEntity(id: "all", name: "All Areas")
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Area"
     static let defaultQuery = AreaQuery()
@@ -56,11 +56,15 @@ struct AreaEntity: AppEntity {
     }
 
     /// The area to filter by, or `nil` for every area.
-    var filterID: String? { id.isEmpty ? nil : id }
+    var filterID: String? { id == Self.all.id ? nil : id }
 }
 
 struct AreaQuery: EntityQuery {
     func entities(for identifiers: [AreaEntity.ID]) async throws -> [AreaEntity] {
+        // Every timeline reload resolves the parameter; skip the fetch for the default.
+        if identifiers.allSatisfy({ $0 == AreaEntity.all.id }) {
+            return identifiers.map { _ in .all }
+        }
         let known = await Self.areas()
         // Keep a selected area even if it can't be resolved right now, so the filter survives
         // being offline or signed out; the name fills back in once the server is reachable.
@@ -97,6 +101,7 @@ struct TaskListConfigurationIntent: WidgetConfigurationIntent {
     @Parameter(title: "Tasks", default: .mine)
     var scope: TaskScope
 
+    // New widgets start on AreaQuery.defaultResult(), All Areas.
     @Parameter(title: "Area")
     var area: AreaEntity?
 
@@ -125,8 +130,10 @@ struct CompleteTaskIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        // WidgetKit reloads the widget's timeline once this returns.
         try await HorologiaAPI().complete(taskID: taskID)
+        // WidgetKit reloads the tapped widget on its own; other instances showing the task
+        // need a nudge too.
+        WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
 }
