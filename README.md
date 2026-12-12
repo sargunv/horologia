@@ -33,8 +33,8 @@ and `nightly` is the latest build of `main`.
 To get updates to releases:
 
 - F-Droid client: open
-  [Horologia's repo](https://code.sargunv.dev/horologia/repo) on your device,
-  or scan its QR code with F-Droid:
+  [Horologia's repo](https://code.sargunv.dev/horologia/repo) on your device, or
+  scan its QR code with F-Droid:
 
   <a href="https://code.sargunv.dev/horologia/repo"><img src="https://code.sargunv.dev/horologia/repo/index.png" width="160" alt="QR code that adds Horologia's F-Droid repo"></a>
 
