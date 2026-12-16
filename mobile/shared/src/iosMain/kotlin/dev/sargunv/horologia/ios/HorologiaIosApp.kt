@@ -240,6 +240,7 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
   var areasPath by remember { mutableStateOf(listOf<IosRoute>()) }
   var newTaskAreaId by remember { mutableStateOf<String?>(null) }
   var showNewTask by remember { mutableStateOf(false) }
+  var showNewArea by remember { mutableStateOf(false) }
   var showSettings by remember { mutableStateOf(false) }
   var showStewardHistory by remember { mutableStateOf(false) }
   val stewardEnabled by appViewModel.stewardEnabled.collectAsState()
@@ -271,6 +272,17 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
             repository = appViewModel.repository,
             initialAreaId = newTaskAreaId,
             onDismiss = { showNewTask = false },
+          )
+        }
+        .sheet(isPresented = showNewArea, onIsPresentedChange = { showNewArea = it }) {
+          NewAreaIosSheet(
+            areasViewModel = areasViewModel,
+            onDismiss = { showNewArea = false },
+            onCreated = { area ->
+              showNewArea = false
+              activeTab = IosTab.AREAS
+              areasPath = listOf(IosRoute.AreaDetail(area.id))
+            },
           )
         }
         .sheet(isPresented = showSettings, onIsPresentedChange = { showSettings = it }) {
@@ -418,9 +430,9 @@ private fun AuthenticatedIosShell(appViewModel: AppViewModel) {
           state = state,
           onRefresh = { areasViewModel.refresh() },
           onOpenArea = { areaId -> areasPath = areasPath + IosRoute.AreaDetail(areaId) },
-          onAddTask = {
-            newTaskAreaId = null
-            showNewTask = true
+          onAddArea = {
+            areasViewModel.resetNewAreaForm()
+            showNewArea = true
           },
         )
       }
@@ -800,13 +812,13 @@ private fun AreasIosListView(
   state: AreasUiState,
   onRefresh: () -> Unit,
   onOpenArea: (String) -> Unit,
-  onAddTask: () -> Unit,
+  onAddArea: () -> Unit,
 ) {
   List(
     modifier =
       Modifier.navigationTitle("Areas")
         .toolbarItem(ToolbarItemPlacement.topBarTrailing) {
-          Button("Add task", systemImage = SFSymbol.plus, action = onAddTask)
+          Button("New area", systemImage = SFSymbol.plus, action = onAddArea)
         }
         .refreshable { onRefresh() },
   ) {
@@ -867,6 +879,42 @@ private fun AreasIosListView(
             )
           }
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun NewAreaIosSheet(
+  areasViewModel: AreasViewModel,
+  onDismiss: () -> Unit,
+  onCreated: (Area) -> Unit,
+) {
+  val form by areasViewModel.newArea.collectAsState()
+  NavigationStack {
+    Form(
+      modifier =
+        Modifier.navigationTitle("New area")
+          .toolbarTitleDisplayMode(ToolbarTitleDisplayMode.inline)
+          .toolbarItem(ToolbarItemPlacement.cancellationAction) {
+            Button("Cancel", action = onDismiss, modifier = Modifier.disabled(form.isSaving))
+          }
+          .toolbarItem(ToolbarItemPlacement.confirmationAction) {
+            Button(
+              if (form.isSaving) "Adding…" else "Add",
+              modifier = Modifier.disabled(!form.canSave),
+            ) {
+              areasViewModel.createArea(onSuccess = onCreated)
+            }
+          },
+    ) {
+      Section {
+        TextField(
+          "Name",
+          text = form.name,
+          prompt = "Kitchen, Yard, Admin…",
+          onTextChange = areasViewModel::setNewAreaName,
+        )
       }
     }
   }

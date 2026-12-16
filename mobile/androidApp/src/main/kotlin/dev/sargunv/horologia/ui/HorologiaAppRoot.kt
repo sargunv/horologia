@@ -69,6 +69,7 @@ import dev.sargunv.horologia.ui.designsystem.HorologiaMotion
 import dev.sargunv.horologia.ui.screens.AddAwayScreen
 import dev.sargunv.horologia.ui.screens.AreaDetailScreen
 import dev.sargunv.horologia.ui.screens.AreasTabContent
+import dev.sargunv.horologia.ui.screens.NewAreaDialog
 import dev.sargunv.horologia.ui.screens.SettingsScreen
 import dev.sargunv.horologia.ui.screens.SignInScreen
 import dev.sargunv.horologia.ui.screens.StewardTabContent
@@ -307,6 +308,18 @@ private fun MainTabsScaffold(
   val upcomingState by upcomingViewModel.uiState.collectAsState()
   val areasState by areasViewModel.uiState.collectAsState()
   val stewardState by stewardViewModel.uiState.collectAsState()
+  var newAreaOpen by rememberSaveable { mutableStateOf(false) }
+
+  if (newAreaOpen) {
+    NewAreaDialog(
+      areasViewModel = areasViewModel,
+      onDismiss = { newAreaOpen = false },
+      onCreated = { area ->
+        newAreaOpen = false
+        onOpenArea(area.id)
+      },
+    )
+  }
 
   LaunchedEffect(activeTab) {
     if (activeTab == MainTab.STEWARD) {
@@ -366,16 +379,26 @@ private fun MainTabsScaffold(
         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.88f, animationSpec = tween(180)),
         exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.88f, animationSpec = tween(120)),
       ) {
-        if (activeTab == MainTab.TODAY) {
-          ExtendedFloatingActionButton(
-            onClick = onOpenNewTask,
-            icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-            text = { Text("New task") },
-          )
-        } else {
-          FloatingActionButton(onClick = onOpenNewTask) {
-            Icon(Icons.Outlined.Add, contentDescription = "New task")
-          }
+        when (activeTab) {
+          MainTab.TODAY ->
+            ExtendedFloatingActionButton(
+              onClick = onOpenNewTask,
+              icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+              text = { Text("New task") },
+            )
+          MainTab.AREAS ->
+            FloatingActionButton(
+              onClick = {
+                areasViewModel.resetNewAreaForm()
+                newAreaOpen = true
+              },
+            ) {
+              Icon(Icons.Outlined.Add, contentDescription = "New area")
+            }
+          else ->
+            FloatingActionButton(onClick = onOpenNewTask) {
+              Icon(Icons.Outlined.Add, contentDescription = "New task")
+            }
         }
       }
     },
