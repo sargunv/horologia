@@ -114,6 +114,13 @@ class HorologiaApi(
 
   suspend fun listAreas(): List<AreaSummary> = request { client.get("$baseUrl/areas") }
 
+  suspend fun createArea(body: AreaCreate): Area = request {
+    client.post("$baseUrl/areas") {
+      contentType(ContentType.Application.Json)
+      setBody(body)
+    }
+  }
+
   suspend fun listTasks(includePaused: Boolean = true): List<TaskWithProjection> = request {
     client.get("$baseUrl/tasks") { parameter("includePaused", includePaused) }
   }

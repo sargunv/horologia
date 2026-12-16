@@ -63,6 +63,19 @@ data class MobileOidcExchangeRequest(
 data class MobileOidcExchangeResponse(val token: String, val tokenId: String, val user: User)
 
 @Serializable
+data class Area(
+  val id: String,
+  val slug: String,
+  val name: String,
+  val icon: String,
+  val color: String,
+  val sortOrder: Int,
+  val createdAt: String,
+)
+
+@Serializable data class AreaCreate(val name: String)
+
+@Serializable
 data class AreaSummary(
   val id: String,
   val slug: String,

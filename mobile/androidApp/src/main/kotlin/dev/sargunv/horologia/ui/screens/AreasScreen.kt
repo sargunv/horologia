@@ -7,13 +7,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
@@ -21,21 +25,29 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.sargunv.horologia.shared.model.Area
 import dev.sargunv.horologia.shared.model.AreaSummary
 import dev.sargunv.horologia.shared.viewmodel.AreasUiState
 import dev.sargunv.horologia.shared.viewmodel.AreasViewModel
@@ -134,6 +146,52 @@ fun AreasTabContent(
       }
     }
   }
+}
+
+/** Names and creates a new area, then hands it to [onCreated]. */
+@Composable
+fun NewAreaDialog(
+  areasViewModel: AreasViewModel,
+  onDismiss: () -> Unit,
+  onCreated: (Area) -> Unit,
+) {
+  val form by areasViewModel.newArea.collectAsState()
+  val focusRequester = remember { FocusRequester() }
+  val submit = { areasViewModel.createArea(onSuccess = onCreated) }
+
+  LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
+  AlertDialog(
+    onDismissRequest = { if (!form.isSaving) onDismiss() },
+    title = { Text("New area") },
+    text = {
+      OutlinedTextField(
+        value = form.name,
+        onValueChange = areasViewModel::setNewAreaName,
+        label = { Text("Name") },
+        placeholder = { Text("Kitchen, Yard, Admin…") },
+        singleLine = true,
+        enabled = !form.isSaving,
+        isError = form.errorMessage != null,
+        supportingText = form.errorMessage?.let { { Text(it) } },
+        keyboardOptions =
+          KeyboardOptions(
+            capitalization = KeyboardCapitalization.Words,
+            imeAction = ImeAction.Done,
+          ),
+        keyboardActions = KeyboardActions(onDone = { submit() }),
+        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+      )
+    },
+    confirmButton = {
+      TextButton(onClick = submit, enabled = form.canSave) {
+        Text(if (form.isSaving) "Adding…" else "Add area")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !form.isSaving) { Text("Cancel") }
+    },
+  )
 }
 
 @Composable

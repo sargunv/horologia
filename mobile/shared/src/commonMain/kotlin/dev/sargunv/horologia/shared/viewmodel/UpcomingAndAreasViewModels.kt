@@ -3,16 +3,21 @@ package dev.sargunv.horologia.shared.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.sargunv.horologia.shared.date.DateFormatting
+import dev.sargunv.horologia.shared.model.Area
+import dev.sargunv.horologia.shared.model.AreaCreate
 import dev.sargunv.horologia.shared.model.AreaSummary
 import dev.sargunv.horologia.shared.model.TaskStatusBucket
 import dev.sargunv.horologia.shared.model.TaskWithProjection
+import dev.sargunv.horologia.shared.network.userMessage
 import dev.sargunv.horologia.shared.repository.HorologiaRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class UpcomingMode(val label: String) {
@@ -137,6 +142,15 @@ data class AreasUiState(
   val errorMessage: String? = null,
 )
 
+data class NewAreaUiState(
+  val name: String = "",
+  val isSaving: Boolean = false,
+  val errorMessage: String? = null,
+) {
+  val canSave: Boolean
+    get() = name.isNotBlank() && !isSaving
+}
+
 data class AreaDetailUiState(
   val areaName: String = "Area",
   val sections: List<TaskSection> = emptyList(),
@@ -165,6 +179,34 @@ class AreasViewModel(private val repository: HorologiaRepository) : ViewModel() 
         )
       }
       .stateIn(viewModelScope, SharingStarted.Eagerly, AreasUiState())
+
+  private val _newArea = MutableStateFlow(NewAreaUiState())
+  val newArea: StateFlow<NewAreaUiState> = _newArea.asStateFlow()
+
+  fun resetNewAreaForm() {
+    _newArea.value = NewAreaUiState()
+  }
+
+  fun setNewAreaName(value: String) {
+    _newArea.update { it.copy(name = value, errorMessage = null) }
+  }
+
+  /** Creates the area from the new-area form and hands the created area to [onSuccess]. */
+  fun createArea(onSuccess: (Area) -> Unit) {
+    val form = _newArea.value
+    if (!form.canSave) return
+    viewModelScope.launch {
+      _newArea.update { it.copy(isSaving = true, errorMessage = null) }
+      try {
+        val created = repository.createArea(AreaCreate(name = form.name.trim()))
+        _newArea.value = NewAreaUiState()
+        onSuccess(created)
+      } catch (err: Throwable) {
+        // Inline, not a toast: the form covers the app's toast surfaces.
+        _newArea.update { it.copy(isSaving = false, errorMessage = err.userMessage()) }
+      }
+    }
+  }
 
   fun areaDetailState(areaId: String): StateFlow<AreaDetailUiState> =
     combine(repository.data, completingId) { data, completing ->

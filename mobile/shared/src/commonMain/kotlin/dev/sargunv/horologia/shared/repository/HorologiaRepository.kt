@@ -135,6 +135,12 @@ class HorologiaRepository(
     }
   }
 
+  suspend fun createArea(body: AreaCreate): Area {
+    val created = requireApi().createArea(body)
+    refreshTasksAreasWidget()
+    return created
+  }
+
   suspend fun createTask(body: TaskCreate): TaskWithProjection {
     val created = requireApi().createTask(body)
     refreshTasksAreasWidget()
