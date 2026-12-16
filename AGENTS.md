@@ -26,8 +26,11 @@ embedded Starlark automation, a React web UI, and native iOS/Android apps.
 
 Run `mise tasks ls --all` for the full list. Key commands:
 
-- `mise run api-gen` — Compile `api/main.tsp` to OpenAPI and regenerate
-  `@horologia/api-client`
+- `mise deps api-gen` — Compile `api/main.tsp` to OpenAPI and regenerate
+  `@horologia/api-client`. Runs automatically before `mise run` and `mise exec`
+  when the client is missing or the TypeSpec changed; pass `--force` to rerun.
+  mise only finds this provider from the repo root, so run mise commands there
+  (e.g. `mise exec -- pnpm --dir web exec tsc --noEmit`), not from `web/`.
 - `mise run check` — Run all linters and formatters (`hk check --all`)
 - `mise run fix` — Auto-fix formatting and lint issues (`hk fix --all`)
 - `mise run test` — Run the Rust workspace test suite (`cargo test --workspace`)

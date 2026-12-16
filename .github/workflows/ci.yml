@@ -30,7 +30,6 @@ jobs:
       - uses: jdx/mise-action@v5
       - uses: gradle/actions/setup-gradle@v6
       - run: pnpm install --frozen-lockfile
-      - run: mise run api-gen
       - run: mise run test
       - run: pnpm --filter @horologia/web run build
       - name: Mobile KMP tests & Android compile
