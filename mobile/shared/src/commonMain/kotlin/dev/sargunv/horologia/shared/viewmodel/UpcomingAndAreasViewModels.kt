@@ -10,7 +10,6 @@ import dev.sargunv.horologia.shared.model.TaskStatusBucket
 import dev.sargunv.horologia.shared.model.TaskWithProjection
 import dev.sargunv.horologia.shared.network.userMessage
 import dev.sargunv.horologia.shared.repository.HorologiaRepository
-import dev.sargunv.horologia.shared.repository.ToastTone
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -143,7 +142,11 @@ data class AreasUiState(
   val errorMessage: String? = null,
 )
 
-data class NewAreaUiState(val name: String = "", val isSaving: Boolean = false) {
+data class NewAreaUiState(
+  val name: String = "",
+  val isSaving: Boolean = false,
+  val errorMessage: String? = null,
+) {
   val canSave: Boolean
     get() = name.isNotBlank() && !isSaving
 }
@@ -185,7 +188,7 @@ class AreasViewModel(private val repository: HorologiaRepository) : ViewModel() 
   }
 
   fun setNewAreaName(value: String) {
-    _newArea.update { it.copy(name = value) }
+    _newArea.update { it.copy(name = value, errorMessage = null) }
   }
 
   /** Creates the area from the new-area form and hands the created area to [onSuccess]. */
@@ -193,14 +196,14 @@ class AreasViewModel(private val repository: HorologiaRepository) : ViewModel() 
     val form = _newArea.value
     if (!form.canSave) return
     viewModelScope.launch {
-      _newArea.update { it.copy(isSaving = true) }
+      _newArea.update { it.copy(isSaving = true, errorMessage = null) }
       try {
         val created = repository.createArea(AreaCreate(name = form.name.trim()))
         _newArea.value = NewAreaUiState()
         onSuccess(created)
       } catch (err: Throwable) {
-        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
-        _newArea.update { it.copy(isSaving = false) }
+        // Inline, not a toast: the form covers the app's toast surfaces.
+        _newArea.update { it.copy(isSaving = false, errorMessage = err.userMessage()) }
       }
     }
   }

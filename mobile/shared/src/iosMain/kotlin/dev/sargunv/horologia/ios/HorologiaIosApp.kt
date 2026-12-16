@@ -896,6 +896,7 @@ private fun NewAreaIosSheet(
       modifier =
         Modifier.navigationTitle("New area")
           .toolbarTitleDisplayMode(ToolbarTitleDisplayMode.inline)
+          .interactiveDismissDisabled(form.isSaving)
           .toolbarItem(ToolbarItemPlacement.cancellationAction) {
             Button("Cancel", action = onDismiss, modifier = Modifier.disabled(form.isSaving))
           }
@@ -915,6 +916,7 @@ private fun NewAreaIosSheet(
           prompt = "Kitchen, Yard, Admin…",
           onTextChange = areasViewModel::setNewAreaName,
         )
+        form.errorMessage?.let { Text(it, modifier = Modifier.foregroundStyle(Color.red)) }
       }
     }
   }

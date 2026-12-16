@@ -172,6 +172,8 @@ fun NewAreaDialog(
         placeholder = { Text("Kitchen, Yard, Admin…") },
         singleLine = true,
         enabled = !form.isSaving,
+        isError = form.errorMessage != null,
+        supportingText = form.errorMessage?.let { { Text(it) } },
         keyboardOptions =
           KeyboardOptions(
             capitalization = KeyboardCapitalization.Words,
