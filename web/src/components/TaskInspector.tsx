@@ -31,6 +31,7 @@ import {
 import { bucketLabel } from "../lib/dueness";
 import { useAreas, useTaskEvents, useTasks, useUsers } from "../lib/queries";
 import { useTaskActions, type TaskActions } from "../lib/useTaskActions";
+import { Avatar } from "../ui/Avatar";
 import { Badge, type BadgeTone } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { cn } from "../ui/cn";
@@ -355,7 +356,7 @@ function InspectorBody({
           )}
         </div>
 
-        <dl className="grid grid-cols-[72px_1fr] items-center gap-x-3 gap-y-2 border-t border-border px-4 py-3 text-[13px]">
+        <dl className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-t border-border px-4 py-3 text-[13px]">
           <dt className="text-ink-faint">Area</dt>
           <dd>
             <Select
@@ -654,10 +655,7 @@ function OwnerField({
       value: u.id,
       label: (
         <>
-          <span
-            className="h-1.5 w-1.5 rounded-full"
-            style={{ backgroundColor: u.accentColor }}
-          />
+          <Avatar user={u} size="xs" aria-hidden="true" />
           {u.displayName}
         </>
       ),
@@ -719,10 +717,7 @@ function OwnerField({
                       {idx + 1}
                     </span>
                   )}
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: u.accentColor }}
-                  />
+                  <Avatar user={u} size="xs" aria-hidden="true" />
                   {u.displayName}
                 </button>
               );

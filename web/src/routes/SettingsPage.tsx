@@ -44,6 +44,7 @@ import {
 } from "../lib/queries";
 import { useTheme, type ThemePreference } from "../lib/theme";
 import { useToast } from "../lib/toast";
+import { Avatar } from "../ui/Avatar";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { cn } from "../ui/cn";
@@ -517,15 +518,12 @@ function MembersSection() {
               key={user.id}
               className="group flex h-12 items-center gap-3 text-[13px]"
             >
-              <span
-                className={cn(
-                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white",
-                  user.disabled && "opacity-40",
-                )}
-                style={{ backgroundColor: user.accentColor }}
-              >
-                {user.displayName.slice(0, 1).toUpperCase()}
-              </span>
+              <Avatar
+                user={user}
+                size="lg"
+                aria-hidden="true"
+                className={cn(user.disabled && "opacity-40")}
+              />
               <div className="min-w-0 flex-1">
                 <p
                   className={cn(

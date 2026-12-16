@@ -15,6 +15,7 @@ import {
 } from "../lib/dueness";
 import { useHousehold } from "../lib/queries";
 import type { TaskActions } from "../lib/useTaskActions";
+import { Avatar } from "../ui/Avatar";
 import { cn } from "../ui/cn";
 import {
   DropdownMenu,
@@ -223,10 +224,11 @@ export function TaskRow({
 
       {owner && (
         <Tooltip content={owner.displayName}>
-          <span
+          <Avatar
+            user={owner}
+            size="sm"
+            role="img"
             aria-label={`Assigned to ${owner.displayName}`}
-            className="h-2 w-2 shrink-0 rounded-full"
-            style={{ backgroundColor: owner.accentColor }}
           />
         </Tooltip>
       )}

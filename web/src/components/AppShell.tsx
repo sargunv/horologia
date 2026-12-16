@@ -36,6 +36,7 @@ import {
 import { useTheme } from "../lib/theme";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useInspector } from "../lib/view";
+import { Avatar } from "../ui/Avatar";
 import { Button } from "../ui/Button";
 import { cn } from "../ui/cn";
 import { Dialog, DrawerContent } from "../ui/Dialog";
@@ -306,15 +307,7 @@ function Sidebar({
       )}
 
       <div className="flex h-12 shrink-0 items-center gap-2 border-t border-border px-3">
-        {user && (
-          <span
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white"
-            style={{ backgroundColor: user.accentColor }}
-            aria-hidden="true"
-          >
-            {user.displayName.slice(0, 1).toUpperCase()}
-          </span>
-        )}
+        {user && <Avatar user={user} size="md" aria-hidden="true" />}
         <span className="min-w-0 flex-1 truncate text-[13px] text-ink">
           {user?.displayName}
         </span>
