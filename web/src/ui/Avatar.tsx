@@ -21,6 +21,22 @@ export function initials(name: string): string {
   return (head(first) + (last ? head(last) : "")).toUpperCase();
 }
 
+/** Black or white, whichever reads better on a `#rrggbb` background. */
+function foregroundOn(background: string): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(background.trim());
+  if (!match?.[1]) return "#fff";
+  const hex = match[1];
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+  // Contrast against white is 1.05 / (L + 0.05); against black, (L + 0.05) / 0.05.
+  return 1.05 / (luminance + 0.05) >= (luminance + 0.05) / 0.05
+    ? "#fff"
+    : "#000";
+}
+
 export interface AvatarProps extends ComponentProps<"span"> {
   user: { displayName: string; accentColor: string };
   size?: AvatarSize;
@@ -37,11 +53,15 @@ export function Avatar({
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold leading-none tracking-tight text-white",
+        "inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold leading-none tracking-tight",
         sizeClasses[size],
         className,
       )}
-      style={{ backgroundColor: user.accentColor, ...style }}
+      style={{
+        backgroundColor: user.accentColor,
+        color: foregroundOn(user.accentColor),
+        ...style,
+      }}
       {...props}
     >
       {initials(user.displayName)}
