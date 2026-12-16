@@ -60,3 +60,12 @@ Android APK / F-Droid releases (`nightly` tracks `main`).
   `unsafe_code = "forbid"` in Rust.
 - Never add daisyUI or opinionated component theme frameworks; build web UI from
   Tailwind CSS v4 + unstyled Radix UI primitives.
+
+## Pull requests
+
+- For UI changes, put screenshots in the PR description. Reference each file in
+  the body and attach it with `gh pr edit`. `gh` uploads it and rewrites the
+  reference to the hosted URL:
+  `gh pr edit <n> --body-file body.md --attach './shot.png#Alt text'`, where
+  `body.md` contains `![Alt text](./shot.png)`. Run it from the screenshots'
+  directory.
