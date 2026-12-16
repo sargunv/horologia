@@ -89,7 +89,9 @@ function DueText({ task }: { task: TaskWithProjection }) {
     <Tooltip content={reason}>
       <span
         className={cn(
-          "max-w-36 shrink-0 truncate text-right text-xs tabular-nums",
+          // No tabular-nums: Plus Jakarta's tabular "1" is a wide slab that
+          // reads as "l". Its narrow space needs help at text-xs.
+          "max-w-36 shrink-0 truncate text-right text-xs [word-spacing:0.12em]",
           bucket === "overdue"
             ? "font-medium text-terracotta"
             : bucket === "due_today"
