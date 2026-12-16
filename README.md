@@ -47,7 +47,7 @@ Requires [mise](https://mise.jdx.dev):
 
 ```sh
 mise install
-mise run api-gen
+mise deps  # pnpm install + generated API client
 pnpm --filter @horologia/web run build
 
 # Run the workspace test suite and checks

@@ -19,6 +19,20 @@ lockfile_mode = "merge"
 [deps.pnpm]
 auto = true
 
+[deps.api-gen]
+description = "Compile api/main.tsp to OpenAPI and regenerate @horologia/api-client"
+auto = true
+depends = ["pnpm"]
+run = "pnpm --filter @horologia/api run build && pnpm --filter @horologia/api-client run gen"
+sources = [
+  "api/*.tsp",
+  "api/tspconfig.yaml",
+  "api/package.json",
+  "packages/api-client/package.json",
+  "pnpm-lock.yaml",
+]
+outputs = ["api/gen/openapi.yaml", "packages/api-client/src/gen/api.d.ts"]
+
 [tasks.check]
 run = "hk check --all"
 
@@ -31,9 +45,6 @@ run = "cargo test --workspace"
 [tasks."test:mobile"]
 description = "Run shared KMP unit tests and verify Android compilation"
 run = "cd mobile && ./gradlew :shared:jvmTest :androidApp:compileDebugKotlin"
-
-[tasks.api-gen]
-run = "pnpm --filter @horologia/api run build && pnpm --filter @horologia/api-client run gen"
 
 [tasks."secrets:push"]
 description = "Set the repository's Actions secrets (release and F-Droid signing keys) from fnox"
