@@ -5,6 +5,7 @@ import dev.sargunv.horologia.shared.network.HorologiaApi
 import dev.sargunv.horologia.shared.network.userMessage
 import dev.sargunv.horologia.shared.storage.NoOpWidgetBridge
 import dev.sargunv.horologia.shared.storage.WidgetBridge
+import kotlin.time.Instant
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -195,6 +196,19 @@ class HorologiaRepository(
     applyTaskUpdate(updated)
     refreshTasksAreasWidget()
     return updated
+  }
+
+  /** Undoes the latest completion that still counts; null if there is none left to undo. */
+  suspend fun undoLastCompletion(taskId: String): TaskWithProjection? {
+    val latest =
+      listTaskEvents(taskId)
+        .filter { it.kind == TaskEventKind.COMPLETED && it.undoneAt == null }
+        .maxByOrNull { Instant.parse(it.occurredAt) }
+    if (latest == null) {
+      refreshTasksAreasWidget()
+      return null
+    }
+    return undoTaskEvent(taskId, latest.id)
   }
 
   suspend fun listTaskEvents(taskId: String): List<TaskEvent> =

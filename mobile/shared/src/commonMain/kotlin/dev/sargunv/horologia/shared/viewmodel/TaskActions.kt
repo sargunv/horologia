@@ -25,6 +25,9 @@ import kotlinx.coroutines.launch
  * - [RemoveDate], [WontDo], and [Delete], which manage the task rather than today's occurrence
  */
 sealed interface TaskAction {
+  /** Takes back the latest completion: tapping a done task's filled circle. */
+  data object MarkNotDone : TaskAction
+
   /** Done now, or on [doneOn] (`YYYY-MM-DD`, today or earlier) when it happened before. */
   data class Complete(val doneOn: String? = null) : TaskAction
 
@@ -65,6 +68,7 @@ sealed interface TaskAction {
 val TaskAction.closesDetail: Boolean
   get() =
     when (this) {
+      TaskAction.MarkNotDone,
       TaskAction.Resume,
       TaskAction.DoToday,
       TaskAction.RemoveDate -> false
@@ -162,6 +166,10 @@ class TaskActionPerformer(
         undoableToast("Completed $title$whenText") {
           repository.undoTaskEvent(item.id, res.event.id)
         }
+      }
+      TaskAction.MarkNotDone -> {
+        repository.undoLastCompletion(item.id)
+        repository.showToast("Marked $title not done")
       }
       TaskAction.Skip -> {
         val res = repository.skipTask(item.id)

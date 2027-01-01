@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -257,15 +258,14 @@ fun TaskEditorScreen(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column {
               state.historyEvents.forEachIndexed { idx, ev ->
                 if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 val actor =
                   ev.actorUserId?.let { state.userMap[it] ?: "Household member" } ?: "System"
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                   Text(
                     text = DateFormatting.humanizeEvent(ev.kind, actor),

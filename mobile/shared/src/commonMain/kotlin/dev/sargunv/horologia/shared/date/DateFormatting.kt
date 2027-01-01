@@ -174,6 +174,12 @@ object DateFormatting {
       else -> "on ${formatPlainDate(plainDate)}"
     }
 
+  /** Whether the RFC 3339 instant [iso] falls on today's local date. */
+  fun isToday(iso: String?): Boolean {
+    val instant = iso?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return false
+    return instant.toLocalDateTime(TimeZone.currentSystemDefault()).date == todayLocalDate()
+  }
+
   fun humanizeEvent(kind: TaskEventKind, actorName: String): String =
     when (kind) {
       TaskEventKind.COMPLETED -> "Completed by $actorName"

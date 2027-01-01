@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.FlightTakeoff
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -25,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import dev.sargunv.horologia.shared.date.DateFormatting
 import dev.sargunv.horologia.shared.model.AwayPeriod
@@ -35,6 +37,7 @@ import dev.sargunv.horologia.shared.viewmodel.TaskSection
 import dev.sargunv.horologia.shared.viewmodel.availableActionsFor
 import dev.sargunv.horologia.shared.viewmodel.buildTaskSubtitle
 import dev.sargunv.horologia.shared.viewmodel.shouldHideRedundantReason
+import dev.sargunv.horologia.shared.viewmodel.showsAsDone
 import dev.sargunv.horologia.ui.designsystem.HorologiaEmptyState
 import dev.sargunv.horologia.ui.designsystem.HorologiaErrorState
 import dev.sargunv.horologia.ui.designsystem.HorologiaGroupedListRow
@@ -73,7 +76,11 @@ fun <T> TaskListContent(
   onTaskAction: (TaskWithProjection, TaskAction) -> Unit,
 ) {
   val semantics = LocalHorologiaSemanticColors.current
-  val hasItems = sections.any { it.items.isNotEmpty() }
+  val (doneSections, openSections) =
+    sections.filter { it.items.isNotEmpty() }.partition { it.isDone }
+  val hasItems = openSections.isNotEmpty()
+  // Finished work follows the open work, or the empty state once everything is done.
+  val shownSections = if (isLoading) emptyList() else openSections + doneSections
 
   HorologiaRefreshableList(
     isRefreshing = isRefreshing,
@@ -156,21 +163,18 @@ fun <T> TaskListContent(
           )
         }
       }
-      else -> {
-        sections
-          .filter { it.items.isNotEmpty() }
-          .forEach { section ->
-            item(key = "section-${section.key}") {
-              TaskSectionGroup(
-                section = section,
-                areaMap = areaMap,
-                userMap = userMap,
-                completingTaskId = completingTaskId,
-                onPressTask = onPressTask,
-                onTaskAction = onTaskAction,
-              )
-            }
-          }
+    }
+
+    shownSections.forEach { section ->
+      item(key = "section-${section.key}") {
+        TaskSectionGroup(
+          section = section,
+          areaMap = areaMap,
+          userMap = userMap,
+          completingTaskId = completingTaskId,
+          onPressTask = onPressTask,
+          onTaskAction = onTaskAction,
+        )
       }
     }
   }
@@ -201,7 +205,7 @@ private fun TaskSectionGroup(
         section = section,
         index = idx,
         count = section.items.size,
-        subtitle = buildTaskSubtitle(item, areaMap, userMap),
+        subtitle = buildTaskSubtitle(item, areaMap, userMap, done = section.showsAsDone(item)),
         isCompleting = completingTaskId == item.id,
         onPress = { onPressTask(item) },
         onAction = { action -> onTaskAction(item, action) },
@@ -223,6 +227,9 @@ private fun TaskRowItem(
 ) {
   val semantics = LocalHorologiaSemanticColors.current
   val actions = availableActionsFor(item)
+  val done = section.showsAsDone(item)
+  // While a tap is being saved, show the state it leads to.
+  val checked = done != isCompleting
 
   val bucket = item.projection.bucket
   val reasonColor =
@@ -233,6 +240,7 @@ private fun TaskRowItem(
     }
   val circleTint =
     when {
+      done && checked -> semantics.fresh
       isCompleting -> MaterialTheme.colorScheme.primary
       bucket == TaskStatusBucket.OVERDUE -> MaterialTheme.colorScheme.error
       bucket == TaskStatusBucket.DUE_TODAY -> semantics.today
@@ -245,11 +253,19 @@ private fun TaskRowItem(
     count = count,
     onClick = onPress,
     leadingContent = {
-      IconButton(onClick = { onAction(TaskAction.Complete()) }, enabled = !isCompleting) {
+      IconButton(
+        onClick = { onAction(if (done) TaskAction.MarkNotDone else TaskAction.Complete()) },
+        enabled = !isCompleting,
+      ) {
         Icon(
           imageVector =
-            if (isCompleting) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-          contentDescription = "Complete ${item.title}",
+            when {
+              !checked -> Icons.Outlined.RadioButtonUnchecked
+              done -> Icons.Filled.CheckCircle
+              else -> Icons.Outlined.CheckCircle
+            },
+          contentDescription =
+            if (done) "Mark ${item.title} not done" else "Complete ${item.title}",
           tint = circleTint,
         )
       }
@@ -266,6 +282,17 @@ private fun TaskRowItem(
         }
       },
     trailingContent = {
+      if (done) {
+        item.projection.lastCompletedAt?.let {
+          Text(
+            text = DateFormatting.formatRelativeTime(it),
+            maxLines = 1,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        return@HorologiaGroupedListRow
+      }
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(HorologiaSpacing.xs),
@@ -304,8 +331,9 @@ private fun TaskRowItem(
       text = item.title,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
+      textDecoration = if (done) TextDecoration.LineThrough else null,
       color =
-        if (item.paused) MaterialTheme.colorScheme.onSurfaceVariant
+        if (item.paused || done) MaterialTheme.colorScheme.onSurfaceVariant
         else MaterialTheme.colorScheme.onSurface,
     )
   }

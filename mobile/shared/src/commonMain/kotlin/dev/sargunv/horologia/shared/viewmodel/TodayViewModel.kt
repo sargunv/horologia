@@ -62,9 +62,22 @@ class TodayViewModel(
             .filter { it.projection.bucket == TaskStatusBucket.OVERDUE }
             .sortedByDescending { it.projection.dueness ?: 0.0 }
         val dueToday = filtered.filter { it.projection.bucket == TaskStatusBucket.DUE_TODAY }
+        // By who did it, not who is next: completing a rotating task hands it to someone else.
+        // A task that is already due again stays above.
+        val doneToday =
+          data.tasks
+            .filter {
+              it.projection.bucket != TaskStatusBucket.OVERDUE &&
+                it.projection.bucket != TaskStatusBucket.DUE_TODAY &&
+                DateFormatting.isToday(it.projection.lastCompletedAt) &&
+                (scope == ScopeFilter.EVERYONE ||
+                  currentUserId == null ||
+                  it.projection.lastCompletedBy == currentUserId)
+            }
+            .sortedByDescending { it.projection.lastCompletedAt }
         val comingUp =
           filtered
-            .filter { it.projection.bucket == TaskStatusBucket.UPCOMING }
+            .filter { it.projection.bucket == TaskStatusBucket.UPCOMING && it !in doneToday }
             .sortedBy { it.projection.nextDueDate ?: "9999" }
             .take(8)
 
@@ -75,6 +88,7 @@ class TodayViewModel(
               TaskSection("overdue", "Overdue", SectionTone.OVERDUE, overdue),
               TaskSection("today", "Due today", SectionTone.TODAY, dueToday),
               TaskSection("upcoming", "Coming up", SectionTone.MUTED, comingUp),
+              TaskSection("done", "Done today", SectionTone.MUTED, doneToday, isDone = true),
             ),
           areaMap = data.areas.associate { it.id to it.name },
           userMap = data.users.associate { it.id to it.displayName },
@@ -99,7 +113,7 @@ class TodayViewModel(
 
   fun perform(item: TaskWithProjection, action: TaskAction) {
     viewModelScope.launch {
-      val completing = action is TaskAction.Complete
+      val completing = action is TaskAction.Complete || action == TaskAction.MarkNotDone
       if (completing) completingId.value = item.id
       try {
         performer.perform(item, action)

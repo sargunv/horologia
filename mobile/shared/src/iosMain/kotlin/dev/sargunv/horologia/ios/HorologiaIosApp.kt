@@ -538,7 +538,11 @@ private fun <T : Any> TaskListIosView(
   /** One trailing `ToolbarItem` per entry; a single item renders only its first child. */
   toolbarItems: List<@Composable () -> Unit>,
 ) {
-  val hasItems = sections.any { it.items.isNotEmpty() }
+  val (doneSections, openSections) =
+    sections.filter { it.items.isNotEmpty() }.partition { it.isDone }
+  val hasItems = openSections.isNotEmpty()
+  // Finished work follows the open work, or the empty state once everything is done.
+  val shownSections = if (isLoading) emptyList() else openSections + doneSections
 
   List(
     modifier =
@@ -629,34 +633,34 @@ private fun <T : Any> TaskListIosView(
           )
         }
       }
-      else -> {
-        for (section in sections.filter { it.items.isNotEmpty() }) key(section.key) {
-          Section(
-            content = {
-              for (item in section.items) key(item.id) {
-                IosTaskRow(
-                  item = item,
-                  section = section,
-                  subtitle = buildTaskSubtitle(item, areaMap, userMap),
-                  isCompleting = completingTaskId == item.id,
-                  onOpen = { onOpenTask(item.id) },
-                  onAction = { action -> onTaskAction(item, action) },
-                )
-              }
-            },
-            header = {
-              HStack {
-                Text(
-                  section.title,
-                  modifier = Modifier.foregroundStyle(iosSectionColor(section.tone)),
-                )
-                Spacer()
-                Text(section.items.size.toString(), modifier = Modifier.monospacedDigit())
-              }
-            },
-          )
-        }
-      }
+    }
+
+    for (section in shownSections) key(section.key) {
+      Section(
+        content = {
+          for (item in section.items) key(item.id) {
+            IosTaskRow(
+              item = item,
+              section = section,
+              subtitle =
+                buildTaskSubtitle(item, areaMap, userMap, done = section.showsAsDone(item)),
+              isCompleting = completingTaskId == item.id,
+              onOpen = { onOpenTask(item.id) },
+              onAction = { action -> onTaskAction(item, action) },
+            )
+          }
+        },
+        header = {
+          HStack {
+            Text(
+              section.title,
+              modifier = Modifier.foregroundStyle(iosSectionColor(section.tone)),
+            )
+            Spacer()
+            Text(section.items.size.toString(), modifier = Modifier.monospacedDigit())
+          }
+        },
+      )
     }
   }
 }
@@ -670,10 +674,16 @@ private fun IosTaskRow(
   onOpen: () -> Unit,
   onAction: (TaskAction) -> Unit,
 ) {
-  val actions = availableActionsFor(item)
+  val done = section.showsAsDone(item)
+  // While a tap is being saved, show the state it leads to.
+  val checked = done != isCompleting
+  // A done row only offers to take it back; the other actions are about the next time.
+  val actions = if (done) TaskAvailableActions() else availableActionsFor(item)
+  val toggle = if (done) TaskAction.MarkNotDone else TaskAction.Complete()
   val bucket = item.projection.bucket
   val circleColor =
     when {
+      done && checked -> Color.green
       isCompleting -> Color.accentColor
       bucket == TaskStatusBucket.OVERDUE -> Color.red
       bucket == TaskStatusBucket.DUE_TODAY -> Color.orange
@@ -694,13 +704,15 @@ private fun IosTaskRow(
           edge = HorizontalEdge.leading,
           allowsFullSwipe = true,
           content = {
-            if (actions.canComplete) {
+            if (done) {
+              Button("Not done", systemImage = SFSymbol.arrowUturnBackward) { onAction(toggle) }
+            } else if (actions.canComplete) {
               Button(
                 "Done",
                 systemImage = SFSymbol.checkmarkCircle,
                 modifier = Modifier.tint(Color.green),
               ) {
-                onAction(TaskAction.Complete())
+                onAction(toggle)
               }
             }
           },
@@ -750,11 +762,11 @@ private fun IosTaskRow(
         .contextMenu { IosTaskContextMenuItems(actions = actions, onAction = onAction) },
   ) {
     Button(
-      action = { onAction(TaskAction.Complete()) },
-      modifier = Modifier.buttonStyle(PrimitiveButtonStyle.plain),
+      action = { onAction(toggle) },
+      modifier = Modifier.buttonStyle(PrimitiveButtonStyle.plain).disabled(isCompleting),
     ) {
       Image(
-        systemName = if (isCompleting) SFSymbol.checkmarkCircleFill else SFSymbol.circle,
+        systemName = if (checked) SFSymbol.checkmarkCircleFill else SFSymbol.circle,
         modifier = Modifier.font(Font.title3).foregroundStyle(circleColor),
       )
     }
@@ -769,7 +781,8 @@ private fun IosTaskRow(
             item.title,
             modifier =
               Modifier.lineLimit(1)
-                .foregroundStyle(if (item.paused) Color.secondary else Color.primary),
+                .strikethrough(done)
+                .foregroundStyle(if (item.paused || done) Color.secondary else Color.primary),
           )
           subtitle?.let {
             Text(
@@ -780,13 +793,21 @@ private fun IosTaskRow(
           }
         }
         Spacer()
-        if (!hideReason) {
+        if (done) {
+          item.projection.lastCompletedAt?.let {
+            Text(
+              DateFormatting.formatRelativeTime(it),
+              modifier =
+                Modifier.font(Font.caption).monospacedDigit().foregroundStyle(ShapeStyle.secondary),
+            )
+          }
+        } else if (!hideReason) {
           Text(
             item.projection.reason,
             modifier = Modifier.font(Font.caption).monospacedDigit().foregroundStyle(reasonColor),
           )
         }
-        if (item.projection.openOccurrenceCount > 1) {
+        if (!done && item.projection.openOccurrenceCount > 1) {
           Text(
             "×${item.projection.openOccurrenceCount}",
             modifier =

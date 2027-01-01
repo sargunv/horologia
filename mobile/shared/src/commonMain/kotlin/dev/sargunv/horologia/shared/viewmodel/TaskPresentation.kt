@@ -23,16 +23,25 @@ data class TaskSection(
   val title: String,
   val tone: SectionTone,
   val items: List<TaskWithProjection>,
+  /** Holds finished work, whose rows show a filled circle that marks the task not done. */
+  val isDone: Boolean = false,
 )
+
+/** Whether [item]'s row in this section offers to take a completion back rather than add one. */
+fun TaskSection.showsAsDone(item: TaskWithProjection): Boolean =
+  isDone || (item.projection.bucket == TaskStatusBucket.COMPLETED && item.archivedAt == null)
 
 fun buildTaskSubtitle(
   item: TaskWithProjection,
   areaMap: Map<String, String>,
   userMap: Map<String, String>,
+  done: Boolean = false,
 ): String? {
+  // A done row names who did it; a rotating task may already belong to someone else.
+  val person = if (done) item.projection.lastCompletedBy else item.projection.effectiveAssigneeId
   val parts = buildList {
     item.areaId?.let { areaMap[it] }?.let(::add)
-    item.projection.effectiveAssigneeId?.let { userMap[it] }?.let(::add)
+    person?.let { userMap[it] }?.let(::add)
     if (item.paused) add("Paused")
   }
   return if (parts.isEmpty()) null else parts.joinToString(" · ")
