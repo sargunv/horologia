@@ -7,6 +7,7 @@ import dev.sargunv.horologia.shared.model.*
 import dev.sargunv.horologia.shared.network.userMessage
 import dev.sargunv.horologia.shared.repository.HorologiaRepository
 import dev.sargunv.horologia.shared.repository.ToastTone
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -170,19 +171,21 @@ class TaskEditorViewModel(
   }
 
   private fun loadHistory(taskId: String) {
-    viewModelScope.launch {
-      _uiState.update { it.copy(loadingEvents = true) }
-      try {
-        val events = repository.listTaskEvents(taskId)
-        val sorted =
-          events.sortedWith(
-            compareBy<TaskEvent> { it.kind == TaskEventKind.CREATED }
-              .thenByDescending { it.occurredAt },
-          )
-        _uiState.update { it.copy(historyEvents = sorted, loadingEvents = false) }
-      } catch (_: Throwable) {
-        _uiState.update { it.copy(loadingEvents = false) }
-      }
+    viewModelScope.launch { refreshHistory(taskId) }
+  }
+
+  private suspend fun refreshHistory(taskId: String) {
+    _uiState.update { it.copy(loadingEvents = true) }
+    try {
+      val events = repository.listTaskEvents(taskId)
+      val sorted =
+        events.sortedWith(
+          compareBy<TaskEvent> { it.kind == TaskEventKind.CREATED }
+            .thenByDescending { it.occurredAt },
+        )
+      _uiState.update { it.copy(historyEvents = sorted, loadingEvents = false) }
+    } catch (_: Throwable) {
+      _uiState.update { it.copy(loadingEvents = false) }
     }
   }
 
@@ -402,6 +405,25 @@ class TaskEditorViewModel(
       _uiState.update { it.copy(isActing = true) }
       try {
         if (performer.perform(task, action)) onSuccess()
+      } finally {
+        _uiState.update { it.copy(isActing = false) }
+      }
+    }
+  }
+
+  /** Undoes a past [event] from History, long after its toast is gone. */
+  fun undoEvent(event: TaskEvent) {
+    if (!event.canUndo || _uiState.value.isActing) return
+    _uiState.update { it.copy(isActing = true) }
+    viewModelScope.launch {
+      try {
+        val restored = repository.undoTaskEvent(event.taskId, event.id)
+        repository.showToast("Restored \"${restored.title}\"")
+        refreshHistory(event.taskId)
+      } catch (err: CancellationException) {
+        throw err
+      } catch (err: Throwable) {
+        repository.showToast(err.userMessage(), tone = ToastTone.ERROR)
       } finally {
         _uiState.update { it.copy(isActing = false) }
       }

@@ -2,6 +2,8 @@ package dev.sargunv.horologia.shared.viewmodel
 
 import dev.sargunv.horologia.shared.date.DateFormatting
 import dev.sargunv.horologia.shared.model.Schedule
+import dev.sargunv.horologia.shared.model.TaskEvent
+import dev.sargunv.horologia.shared.model.TaskEventKind
 import dev.sargunv.horologia.shared.model.TaskStatusBucket
 import dev.sargunv.horologia.shared.model.TaskUpdate
 import dev.sargunv.horologia.shared.model.TaskWithProjection
@@ -68,6 +70,19 @@ val TaskAction.closesDetail: Boolean
       TaskAction.RemoveDate -> false
       else -> true
     }
+
+/** Whether History offers Undo for this event: a done, skip, or snooze that still counts. */
+val TaskEvent.canUndo: Boolean
+  get() =
+    undoneAt == null &&
+      when (kind) {
+        TaskEventKind.COMPLETED,
+        TaskEventKind.SKIPPED,
+        TaskEventKind.SNOOZED -> true
+        TaskEventKind.CREATED,
+        TaskEventKind.UNSNOOZED,
+        TaskEventKind.RULE_TRIGGERED -> false
+      }
 
 /**
  * Actions valid for a task's schedule archetype and current state, so no surface offers nonsensical

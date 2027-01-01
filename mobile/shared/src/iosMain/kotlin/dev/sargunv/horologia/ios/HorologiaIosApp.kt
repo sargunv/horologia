@@ -1293,6 +1293,18 @@ private fun TaskEditorIosForm(
                     .monospacedDigit()
                     .foregroundStyle(ShapeStyle.secondary),
               )
+              if (ev.canUndo) {
+                // Without an explicit style, a Form makes the whole row the button.
+                Button(
+                  "Undo",
+                  modifier =
+                    Modifier.buttonStyle(PrimitiveButtonStyle.borderless)
+                      .font(Font.subheadline)
+                      .disabled(state.isActing),
+                ) {
+                  viewModel.undoEvent(ev)
+                }
+              }
             }
           }
         }

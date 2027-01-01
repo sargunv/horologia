@@ -66,6 +66,7 @@ import dev.sargunv.horologia.shared.viewmodel.ScheduleMode
 import dev.sargunv.horologia.shared.viewmodel.SchedulePreviewUiState
 import dev.sargunv.horologia.shared.viewmodel.TaskAction
 import dev.sargunv.horologia.shared.viewmodel.TaskEditorViewModel
+import dev.sargunv.horologia.shared.viewmodel.canUndo
 import dev.sargunv.horologia.shared.viewmodel.closesDetail
 import dev.sargunv.horologia.shared.viewmodel.inferMode
 import dev.sargunv.horologia.ui.designsystem.HorologiaChoiceFlow
@@ -281,6 +282,14 @@ fun TaskEditorScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
+                  if (ev.canUndo) {
+                    TextButton(
+                      onClick = { viewModel.undoEvent(ev) },
+                      enabled = !state.isActing,
+                    ) {
+                      Text("Undo")
+                    }
+                  }
                 }
               }
             }

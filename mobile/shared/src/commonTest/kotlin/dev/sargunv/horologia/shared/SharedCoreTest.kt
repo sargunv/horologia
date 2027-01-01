@@ -16,6 +16,7 @@ import dev.sargunv.horologia.shared.viewmodel.TaskEditorViewModel
 import dev.sargunv.horologia.shared.viewmodel.TodayViewModel
 import dev.sargunv.horologia.shared.viewmodel.availableActionsFor
 import dev.sargunv.horologia.shared.viewmodel.buildTaskStatusDisplay
+import dev.sargunv.horologia.shared.viewmodel.canUndo
 import dev.sargunv.horologia.shared.viewmodel.inferMode
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
@@ -166,6 +167,56 @@ class SharedCoreTest {
   }
 
   @Test
+  fun undoingAPastCompletionFromHistoryRestoresTheTask() = runTest {
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    Dispatchers.setMain(dispatcher)
+    try {
+      val done =
+        sampleTask(
+          id = "task-1",
+          title = "Reset chalkboards",
+          bucket = TaskStatusBucket.UPCOMING,
+          reason = "",
+          assigneeId = null,
+        )
+      val due = done.copy(projection = done.projection.copy(bucket = TaskStatusBucket.OVERDUE))
+      val history =
+        listOf(
+          TaskEvent("ev-1", "task-1", done.title, TaskEventKind.CREATED, occurredAt = "2026-12-01"),
+          TaskEvent(
+            "ev-2",
+            "task-1",
+            done.title,
+            TaskEventKind.COMPLETED,
+            occurredAt = "2026-12-04",
+          ),
+        )
+      val api =
+        mockApi(tasks = listOf(done), dispatcher = dispatcher, events = history, undone = due)
+      val repo = HorologiaRepository(apiProvider = { api })
+      repo.refreshAll()
+      val vm = TaskEditorViewModel(repo, taskId = "task-1")
+      advanceUntilIdle()
+      vm.setNotes("unsaved")
+
+      val (completed, created) = vm.uiState.value.historyEvents
+      assertTrue(completed.canUndo)
+      assertFalse(created.canUndo)
+      vm.undoEvent(completed)
+      assertTrue(vm.uiState.value.isActing)
+      advanceUntilIdle()
+
+      val state = vm.uiState.value
+      assertFalse(state.isActing)
+      assertEquals(listOf(created), state.historyEvents)
+      assertEquals(buildTaskStatusDisplay(due), state.statusDisplay)
+      assertEquals("unsaved", state.notes)
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
   fun availableActionsRespectScheduleArchetype() {
     val anytime =
       sampleTask(
@@ -310,7 +361,10 @@ class SharedCoreTest {
   private fun mockApi(
     tasks: List<TaskWithProjection>,
     dispatcher: CoroutineDispatcher,
+    events: List<TaskEvent> = emptyList(),
+    undone: TaskWithProjection? = null,
   ): HorologiaApi {
+    var didUndo = false
     val config =
       MockEngineConfig().apply {
         this.dispatcher = dispatcher
@@ -318,7 +372,24 @@ class SharedCoreTest {
           val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
           when (req.url.encodedPath) {
             "/api/v1/tasks" ->
-              respond(HorologiaJson.encodeToString(tasks), HttpStatusCode.OK, jsonHeaders)
+              respond(
+                HorologiaJson.encodeToString(
+                  if (didUndo) tasks.map { if (it.id == undone?.id) undone else it } else tasks,
+                ),
+                HttpStatusCode.OK,
+                jsonHeaders,
+              )
+            "/api/v1/events" ->
+              respond(
+                // Like the server, leave out undone events.
+                HorologiaJson.encodeToString(events.filterNot { didUndo && it.canUndo }),
+                HttpStatusCode.OK,
+                jsonHeaders,
+              )
+            "/api/v1/tasks/${undone?.id}/undo" -> {
+              didUndo = true
+              respond(HorologiaJson.encodeToString(undone), HttpStatusCode.OK, jsonHeaders)
+            }
             "/api/v1/areas" -> respond("[]", HttpStatusCode.OK, jsonHeaders)
             "/api/v1/users" -> respond("[]", HttpStatusCode.OK, jsonHeaders)
             "/api/v1/household" ->
