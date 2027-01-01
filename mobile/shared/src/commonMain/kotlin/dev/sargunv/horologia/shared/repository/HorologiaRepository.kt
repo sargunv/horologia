@@ -1,5 +1,6 @@
 package dev.sargunv.horologia.shared.repository
 
+import dev.sargunv.horologia.shared.date.DateFormatting
 import dev.sargunv.horologia.shared.model.*
 import dev.sargunv.horologia.shared.network.HorologiaApi
 import dev.sargunv.horologia.shared.network.userMessage
@@ -95,7 +96,7 @@ class HorologiaRepository(
     }
     try {
       coroutineScope {
-        val tasksDeferred = async { api.listTasks(includePaused = true) }
+        val tasksDeferred = async { loadTasks(api) }
         val areasDeferred = async { api.listAreas() }
         val usersDeferred = async { runCatching { api.listUsers() }.getOrNull() }
         val householdDeferred = async { runCatching { api.getHousehold() }.getOrNull() }
@@ -260,6 +261,14 @@ class HorologiaRepository(
 
   suspend fun dismissProposal(id: String): AgentProposal = requireApi().dismissProposal(id)
 
+  /** Current tasks, plus one-offs completed today so a mistaken tap can still be taken back. */
+  private suspend fun loadTasks(api: HorologiaApi): List<TaskWithProjection> =
+    api.listTasks(includePaused = true, includeArchived = true).filter {
+      it.archivedAt == null &&
+        (it.projection.bucket != TaskStatusBucket.COMPLETED ||
+          DateFormatting.isToday(it.projection.lastCompletedAt))
+    }
+
   private fun applyTaskUpdate(updated: TaskWithProjection) {
     _data.update { state ->
       state.copy(tasks = state.tasks.map { if (it.id == updated.id) updated else it })
@@ -269,7 +278,7 @@ class HorologiaRepository(
   private suspend fun refreshTasksAreasWidget() {
     val api = apiProvider() ?: return
     coroutineScope {
-      val t = async { runCatching { api.listTasks(includePaused = true) }.getOrNull() }
+      val t = async { runCatching { loadTasks(api) }.getOrNull() }
       val a = async { runCatching { api.listAreas() }.getOrNull() }
       awaitAll(t, a)
       val tasks = t.await()

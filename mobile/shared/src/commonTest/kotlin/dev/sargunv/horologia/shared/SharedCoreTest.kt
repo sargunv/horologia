@@ -32,6 +32,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -159,6 +160,12 @@ class SharedCoreTest {
       val mine = doneTask("mine", by = "u1", at = now, assignee = "u2")
       val partners = doneTask("partners", by = "u2", at = now, assignee = "u1")
       val older = doneTask("older", by = "u1", at = now - 48.hours, assignee = "u1")
+      fun oneOff(id: String, at: kotlin.time.Instant) =
+        doneTask(id, by = "u1", at = at, assignee = "u1").let {
+          it.copy(projection = it.projection.copy(bucket = TaskStatusBucket.COMPLETED))
+        }
+      val errand = oneOff("errand", at = now - 1.milliseconds)
+      val oldErrand = oneOff("old-errand", at = now - 48.hours)
       val events =
         listOf(
           TaskEvent(
@@ -183,7 +190,7 @@ class SharedCoreTest {
       val undoneIds = mutableListOf<String>()
       val api =
         mockApi(
-          tasks = listOf(mine, partners, older),
+          tasks = listOf(mine, partners, older, errand, oldErrand),
           dispatcher = dispatcher,
           events = events,
           undone = undone,
@@ -195,14 +202,15 @@ class SharedCoreTest {
       advanceUntilIdle()
       fun ids(key: String) = vm.uiState.value.sections.first { it.key == key }.items.map { it.id }
 
-      assertEquals(listOf("mine"), ids("done"))
+      assertEquals(listOf("mine", "errand"), ids("done"))
+      assertFalse(repo.data.value.tasks.any { it.id == "old-errand" })
       // Done today by someone else is still coming up for me; my own done task isn't listed twice.
       assertEquals(listOf("partners", "older"), ids("upcoming"))
 
       vm.perform(mine, TaskAction.MarkNotDone)
       advanceUntilIdle()
       assertEquals(listOf("ev-new"), undoneIds)
-      assertEquals(emptyList(), ids("done"))
+      assertEquals(listOf("errand"), ids("done"))
       assertEquals(listOf("mine"), ids("overdue"))
     } finally {
       Dispatchers.resetMain()

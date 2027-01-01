@@ -121,8 +121,15 @@ class HorologiaApi(
     }
   }
 
-  suspend fun listTasks(includePaused: Boolean = true): List<TaskWithProjection> = request {
-    client.get("$baseUrl/tasks") { parameter("includePaused", includePaused) }
+  /** [includeArchived] also brings back completed one-offs, which the server otherwise omits. */
+  suspend fun listTasks(
+    includePaused: Boolean = true,
+    includeArchived: Boolean = false,
+  ): List<TaskWithProjection> = request {
+    client.get("$baseUrl/tasks") {
+      parameter("includePaused", includePaused)
+      parameter("includeArchived", includeArchived)
+    }
   }
 
   suspend fun createTask(body: TaskCreate): TaskWithProjection = request {
