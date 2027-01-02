@@ -2,6 +2,8 @@ package dev.sargunv.horologia.shared.viewmodel
 
 import dev.sargunv.horologia.shared.date.DateFormatting
 import dev.sargunv.horologia.shared.model.Schedule
+import dev.sargunv.horologia.shared.model.TaskEvent
+import dev.sargunv.horologia.shared.model.TaskEventKind
 import dev.sargunv.horologia.shared.model.TaskStatusBucket
 import dev.sargunv.horologia.shared.model.TaskUpdate
 import dev.sargunv.horologia.shared.model.TaskWithProjection
@@ -23,6 +25,9 @@ import kotlinx.coroutines.launch
  * - [RemoveDate], [WontDo], and [Delete], which manage the task rather than today's occurrence
  */
 sealed interface TaskAction {
+  /** Takes back the latest completion: tapping a done task's filled circle. */
+  data object MarkNotDone : TaskAction
+
   /** Done now, or on [doneOn] (`YYYY-MM-DD`, today or earlier) when it happened before. */
   data class Complete(val doneOn: String? = null) : TaskAction
 
@@ -63,11 +68,25 @@ sealed interface TaskAction {
 val TaskAction.closesDetail: Boolean
   get() =
     when (this) {
+      TaskAction.MarkNotDone,
       TaskAction.Resume,
       TaskAction.DoToday,
       TaskAction.RemoveDate -> false
       else -> true
     }
+
+/** Whether History offers Undo for this event: a done, skip, or snooze that still counts. */
+val TaskEvent.canUndo: Boolean
+  get() =
+    undoneAt == null &&
+      when (kind) {
+        TaskEventKind.COMPLETED,
+        TaskEventKind.SKIPPED,
+        TaskEventKind.SNOOZED -> true
+        TaskEventKind.CREATED,
+        TaskEventKind.UNSNOOZED,
+        TaskEventKind.RULE_TRIGGERED -> false
+      }
 
 /**
  * Actions valid for a task's schedule archetype and current state, so no surface offers nonsensical
@@ -146,6 +165,13 @@ class TaskActionPerformer(
         val whenText = if (backdated) " ${DateFormatting.dayPhrase(action.doneOn)}" else ""
         undoableToast("Completed $title$whenText") {
           repository.undoTaskEvent(item.id, res.event.id)
+        }
+      }
+      TaskAction.MarkNotDone -> {
+        if (repository.undoLastCompletion(item.id) != null) {
+          repository.showToast("Marked $title not done")
+        } else {
+          repository.showToast("No completion of $title to take back", tone = ToastTone.ERROR)
         }
       }
       TaskAction.Skip -> {

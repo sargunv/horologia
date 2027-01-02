@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -66,6 +67,7 @@ import dev.sargunv.horologia.shared.viewmodel.ScheduleMode
 import dev.sargunv.horologia.shared.viewmodel.SchedulePreviewUiState
 import dev.sargunv.horologia.shared.viewmodel.TaskAction
 import dev.sargunv.horologia.shared.viewmodel.TaskEditorViewModel
+import dev.sargunv.horologia.shared.viewmodel.canUndo
 import dev.sargunv.horologia.shared.viewmodel.closesDetail
 import dev.sargunv.horologia.shared.viewmodel.inferMode
 import dev.sargunv.horologia.ui.designsystem.HorologiaChoiceFlow
@@ -256,15 +258,14 @@ fun TaskEditorScreen(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column {
               state.historyEvents.forEachIndexed { idx, ev ->
                 if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 val actor =
                   ev.actorUserId?.let { state.userMap[it] ?: "Household member" } ?: "System"
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                   Text(
                     text = DateFormatting.humanizeEvent(ev.kind, actor),
@@ -281,6 +282,14 @@ fun TaskEditorScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
+                  if (ev.canUndo) {
+                    TextButton(
+                      onClick = { viewModel.undoEvent(ev) },
+                      enabled = !state.isActing,
+                    ) {
+                      Text("Undo")
+                    }
+                  }
                 }
               }
             }

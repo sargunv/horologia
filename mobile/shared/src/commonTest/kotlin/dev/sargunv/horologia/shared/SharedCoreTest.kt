@@ -7,27 +7,32 @@ import dev.sargunv.horologia.shared.network.HorologiaApi
 import dev.sargunv.horologia.shared.network.HorologiaJson
 import dev.sargunv.horologia.shared.network.normalizeServerUrl
 import dev.sargunv.horologia.shared.repository.HorologiaRepository
+import dev.sargunv.horologia.shared.repository.ToastTone
 import dev.sargunv.horologia.shared.storage.PlatformInfo
 import dev.sargunv.horologia.shared.viewmodel.ScheduleMode
 import dev.sargunv.horologia.shared.viewmodel.ScopeFilter
 import dev.sargunv.horologia.shared.viewmodel.StatusTone
+import dev.sargunv.horologia.shared.viewmodel.TaskAction
 import dev.sargunv.horologia.shared.viewmodel.TaskAvailableActions
 import dev.sargunv.horologia.shared.viewmodel.TaskEditorViewModel
 import dev.sargunv.horologia.shared.viewmodel.TodayViewModel
 import dev.sargunv.horologia.shared.viewmodel.availableActionsFor
 import dev.sargunv.horologia.shared.viewmodel.buildTaskStatusDisplay
+import dev.sargunv.horologia.shared.viewmodel.canUndo
 import dev.sargunv.horologia.shared.viewmodel.inferMode
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -140,6 +145,90 @@ class SharedCoreTest {
   }
 
   @Test
+  fun recentlyDoneListsWhatIDidAndTakesItBack() = runTest {
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    Dispatchers.setMain(dispatcher)
+    try {
+      val now = kotlin.time.Clock.System.now()
+      fun doneTask(id: String, by: String, at: kotlin.time.Instant, assignee: String) =
+        sampleTask(id, id, TaskStatusBucket.UPCOMING, "in 3d", assigneeId = assignee).let {
+          it.copy(
+            projection = it.projection.copy(lastCompletedAt = at.toString(), lastCompletedBy = by),
+          )
+        }
+      fun noon(daysAgo: Int) =
+        kotlin.time.Instant.parse(
+          DateFormatting.completedAtIsoOn(DateFormatting.addDaysPlainDate(-daysAgo)),
+        )
+      // Rotating: I did it, so it's my partner's turn next.
+      val mine = doneTask("mine", by = "u1", at = now, assignee = "u2")
+      val partners = doneTask("partners", by = "u2", at = now, assignee = "u1")
+      val yesterday = doneTask("yesterday", by = "u1", at = noon(1), assignee = "u1")
+      val older = doneTask("older", by = "u1", at = noon(2), assignee = "u1")
+      fun oneOff(id: String, at: kotlin.time.Instant) =
+        doneTask(id, by = "u1", at = at, assignee = "u1").let {
+          it.copy(projection = it.projection.copy(bucket = TaskStatusBucket.COMPLETED))
+        }
+      val errand = oneOff("errand", at = noon(1) - 1.hours)
+      val oldErrand = oneOff("old-errand", at = noon(2))
+      val events =
+        listOf(
+          TaskEvent(
+            "ev-old",
+            "mine",
+            "mine",
+            TaskEventKind.COMPLETED,
+            occurredAt = "2026-12-01T00:00:00Z",
+          ),
+          TaskEvent("ev-new", "mine", "mine", TaskEventKind.COMPLETED, occurredAt = now.toString()),
+        )
+      val undone =
+        mine.copy(
+          projection =
+            mine.projection.copy(
+              bucket = TaskStatusBucket.OVERDUE,
+              effectiveAssigneeId = "u1",
+              lastCompletedAt = null,
+              lastCompletedBy = null,
+            ),
+        )
+      val undoneIds = mutableListOf<String>()
+      val api =
+        mockApi(
+          tasks = listOf(mine, partners, yesterday, older, errand, oldErrand),
+          dispatcher = dispatcher,
+          events = events,
+          undone = undone,
+          onUndo = undoneIds::add,
+        )
+      val repo = HorologiaRepository(apiProvider = { api })
+      repo.refreshAll()
+      val vm = TodayViewModel(repo, MutableStateFlow("u1"))
+      advanceUntilIdle()
+      fun ids(key: String) = vm.uiState.value.sections.first { it.key == key }.items.map { it.id }
+
+      assertEquals(listOf("mine", "yesterday", "errand"), ids("done"))
+      assertFalse(repo.data.value.tasks.any { it.id == "old-errand" })
+      // What I did today isn't listed twice, but what I did yesterday may be due again soon.
+      assertEquals(listOf("partners", "yesterday", "older"), ids("upcoming"))
+
+      vm.perform(mine, TaskAction.MarkNotDone)
+      advanceUntilIdle()
+      assertEquals(listOf("ev-new"), undoneIds)
+      assertEquals(listOf("yesterday", "errand"), ids("done"))
+      assertEquals(listOf("mine"), ids("overdue"))
+
+      // Nothing left to undo, such as when someone else got there first: don't claim success.
+      vm.perform(errand, TaskAction.MarkNotDone)
+      advanceUntilIdle()
+      assertEquals(listOf("ev-new"), undoneIds)
+      assertEquals(ToastTone.ERROR, repo.toast.value?.tone)
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
   fun scheduleEditorImmediatelyMarksPreviewLoadingAndUpdatesCleanly() = runTest {
     val dispatcher = StandardTestDispatcher(testScheduler)
     Dispatchers.setMain(dispatcher)
@@ -160,6 +249,56 @@ class SharedCoreTest {
       advanceUntilIdle()
       assertFalse(vm.uiState.value.preview.isLoading)
       assertFalse(vm.uiState.value.preview.isStale)
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun undoingAPastCompletionFromHistoryRestoresTheTask() = runTest {
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    Dispatchers.setMain(dispatcher)
+    try {
+      val done =
+        sampleTask(
+          id = "task-1",
+          title = "Reset chalkboards",
+          bucket = TaskStatusBucket.UPCOMING,
+          reason = "",
+          assigneeId = null,
+        )
+      val due = done.copy(projection = done.projection.copy(bucket = TaskStatusBucket.OVERDUE))
+      val history =
+        listOf(
+          TaskEvent("ev-1", "task-1", done.title, TaskEventKind.CREATED, occurredAt = "2026-12-01"),
+          TaskEvent(
+            "ev-2",
+            "task-1",
+            done.title,
+            TaskEventKind.COMPLETED,
+            occurredAt = "2026-12-04",
+          ),
+        )
+      val api =
+        mockApi(tasks = listOf(done), dispatcher = dispatcher, events = history, undone = due)
+      val repo = HorologiaRepository(apiProvider = { api })
+      repo.refreshAll()
+      val vm = TaskEditorViewModel(repo, taskId = "task-1")
+      advanceUntilIdle()
+      vm.setNotes("unsaved")
+
+      val (completed, created) = vm.uiState.value.historyEvents
+      assertTrue(completed.canUndo)
+      assertFalse(created.canUndo)
+      vm.undoEvent(completed)
+      assertTrue(vm.uiState.value.isActing)
+      advanceUntilIdle()
+
+      val state = vm.uiState.value
+      assertFalse(state.isActing)
+      assertEquals(listOf(created), state.historyEvents)
+      assertEquals(buildTaskStatusDisplay(due), state.statusDisplay)
+      assertEquals("unsaved", state.notes)
     } finally {
       Dispatchers.resetMain()
     }
@@ -310,7 +449,11 @@ class SharedCoreTest {
   private fun mockApi(
     tasks: List<TaskWithProjection>,
     dispatcher: CoroutineDispatcher,
+    events: List<TaskEvent> = emptyList(),
+    undone: TaskWithProjection? = null,
+    onUndo: (String) -> Unit = {},
   ): HorologiaApi {
+    var didUndo = false
     val config =
       MockEngineConfig().apply {
         this.dispatcher = dispatcher
@@ -318,7 +461,26 @@ class SharedCoreTest {
           val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
           when (req.url.encodedPath) {
             "/api/v1/tasks" ->
-              respond(HorologiaJson.encodeToString(tasks), HttpStatusCode.OK, jsonHeaders)
+              respond(
+                HorologiaJson.encodeToString(
+                  if (didUndo) tasks.map { if (it.id == undone?.id) undone else it } else tasks,
+                ),
+                HttpStatusCode.OK,
+                jsonHeaders,
+              )
+            "/api/v1/events" ->
+              respond(
+                // Like the server, leave out undone events.
+                HorologiaJson.encodeToString(events.filterNot { didUndo && it.canUndo }),
+                HttpStatusCode.OK,
+                jsonHeaders,
+              )
+            "/api/v1/tasks/${undone?.id}/undo" -> {
+              didUndo = true
+              val body = (req.body as TextContent).text
+              onUndo(HorologiaJson.decodeFromString<UndoTaskEventRequest>(body).eventId)
+              respond(HorologiaJson.encodeToString(undone), HttpStatusCode.OK, jsonHeaders)
+            }
             "/api/v1/areas" -> respond("[]", HttpStatusCode.OK, jsonHeaders)
             "/api/v1/users" -> respond("[]", HttpStatusCode.OK, jsonHeaders)
             "/api/v1/household" ->

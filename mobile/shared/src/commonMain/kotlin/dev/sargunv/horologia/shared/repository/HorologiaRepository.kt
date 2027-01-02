@@ -1,10 +1,12 @@
 package dev.sargunv.horologia.shared.repository
 
+import dev.sargunv.horologia.shared.date.isRecentlyDone
 import dev.sargunv.horologia.shared.model.*
 import dev.sargunv.horologia.shared.network.HorologiaApi
 import dev.sargunv.horologia.shared.network.userMessage
 import dev.sargunv.horologia.shared.storage.NoOpWidgetBridge
 import dev.sargunv.horologia.shared.storage.WidgetBridge
+import kotlin.time.Instant
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -94,7 +96,7 @@ class HorologiaRepository(
     }
     try {
       coroutineScope {
-        val tasksDeferred = async { api.listTasks(includePaused = true) }
+        val tasksDeferred = async { loadTasks(api) }
         val areasDeferred = async { api.listAreas() }
         val usersDeferred = async { runCatching { api.listUsers() }.getOrNull() }
         val householdDeferred = async { runCatching { api.getHousehold() }.getOrNull() }
@@ -197,6 +199,21 @@ class HorologiaRepository(
     return updated
   }
 
+  /** Undoes the latest completion that still counts; null if there is none left to undo. */
+  suspend fun undoLastCompletion(taskId: String): TaskWithProjection? {
+    val latest =
+      // The most the server returns: snoozes or rule runs since then must not hide the completion.
+      requireApi()
+        .listTaskEvents(taskId, limit = 500)
+        .filter { it.kind == TaskEventKind.COMPLETED && it.undoneAt == null }
+        .maxByOrNull { Instant.parse(it.occurredAt) }
+    if (latest == null) {
+      refreshTasksAreasWidget()
+      return null
+    }
+    return undoTaskEvent(taskId, latest.id)
+  }
+
   suspend fun listTaskEvents(taskId: String): List<TaskEvent> =
     requireApi().listTaskEvents(taskId, limit = 30)
 
@@ -246,6 +263,13 @@ class HorologiaRepository(
 
   suspend fun dismissProposal(id: String): AgentProposal = requireApi().dismissProposal(id)
 
+  /** Current tasks, plus recently done one-offs so a mistaken tap can still be taken back. */
+  private suspend fun loadTasks(api: HorologiaApi): List<TaskWithProjection> =
+    api.listTasks(includePaused = true, includeArchived = true).filter {
+      it.archivedAt == null &&
+        (it.projection.bucket != TaskStatusBucket.COMPLETED || it.isRecentlyDone())
+    }
+
   private fun applyTaskUpdate(updated: TaskWithProjection) {
     _data.update { state ->
       state.copy(tasks = state.tasks.map { if (it.id == updated.id) updated else it })
@@ -255,7 +279,7 @@ class HorologiaRepository(
   private suspend fun refreshTasksAreasWidget() {
     val api = apiProvider() ?: return
     coroutineScope {
-      val t = async { runCatching { api.listTasks(includePaused = true) }.getOrNull() }
+      val t = async { runCatching { loadTasks(api) }.getOrNull() }
       val a = async { runCatching { api.listAreas() }.getOrNull() }
       awaitAll(t, a)
       val tasks = t.await()

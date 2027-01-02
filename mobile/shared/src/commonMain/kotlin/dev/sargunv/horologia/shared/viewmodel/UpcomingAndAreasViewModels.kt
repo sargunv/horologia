@@ -124,7 +124,7 @@ class UpcomingViewModel(private val repository: HorologiaRepository) : ViewModel
 
   fun perform(item: TaskWithProjection, action: TaskAction) {
     viewModelScope.launch {
-      val completing = action is TaskAction.Complete
+      val completing = action is TaskAction.Complete || action == TaskAction.MarkNotDone
       if (completing) completingId.value = item.id
       try {
         performer.perform(item, action)
@@ -255,7 +255,7 @@ class AreasViewModel(private val repository: HorologiaRepository) : ViewModel() 
 
   fun perform(item: TaskWithProjection, action: TaskAction) {
     viewModelScope.launch {
-      val completing = action is TaskAction.Complete
+      val completing = action is TaskAction.Complete || action == TaskAction.MarkNotDone
       if (completing) completingId.value = item.id
       try {
         performer.perform(item, action)

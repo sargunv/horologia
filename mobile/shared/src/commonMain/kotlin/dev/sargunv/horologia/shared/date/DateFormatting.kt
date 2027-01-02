@@ -174,6 +174,14 @@ object DateFormatting {
       else -> "on ${formatPlainDate(plainDate)}"
     }
 
+  /** The local date of the RFC 3339 instant [iso], or null if it doesn't parse. */
+  fun localDateOf(
+    iso: String?,
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
+  ): LocalDate? = iso?.let {
+    runCatching { Instant.parse(it) }.getOrNull()?.toLocalDateTime(timeZone)?.date
+  }
+
   fun humanizeEvent(kind: TaskEventKind, actorName: String): String =
     when (kind) {
       TaskEventKind.COMPLETED -> "Completed by $actorName"
