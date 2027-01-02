@@ -767,7 +767,12 @@ private fun IosTaskRow(
   ) {
     Button(
       action = { onAction(toggle) },
-      modifier = Modifier.buttonStyle(PrimitiveButtonStyle.plain).disabled(isCompleting),
+      modifier =
+        Modifier.buttonStyle(PrimitiveButtonStyle.plain)
+          .disabled(isCompleting)
+          .accessibilityLabel(
+            if (done) "Mark ${item.title} not done" else "Complete ${item.title}",
+          ),
     ) {
       Image(
         systemName = if (checked) SFSymbol.checkmarkCircleFill else SFSymbol.circle,
@@ -784,8 +789,9 @@ private fun IosTaskRow(
           Text(
             item.title,
             modifier =
-              Modifier.lineLimit(1)
-                .strikethrough(done)
+              // Text styles must come first: the renderer drops them after a View modifier.
+              Modifier.strikethrough(done)
+                .lineLimit(1)
                 .foregroundStyle(if (item.paused || done) Color.secondary else Color.primary),
           )
           subtitle?.let {
