@@ -3,6 +3,7 @@ package dev.sargunv.horologia.shared.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.sargunv.horologia.shared.date.DateFormatting
+import dev.sargunv.horologia.shared.date.isRecentlyDone
 import dev.sargunv.horologia.shared.model.AwayPeriod
 import dev.sargunv.horologia.shared.model.TaskStatusBucket
 import dev.sargunv.horologia.shared.model.TaskWithProjection
@@ -64,20 +65,27 @@ class TodayViewModel(
         val dueToday = filtered.filter { it.projection.bucket == TaskStatusBucket.DUE_TODAY }
         // By who did it, not who is next: completing a rotating task hands it to someone else.
         // A task that is already due again stays above.
-        val doneToday =
+        val recentlyDone =
           data.tasks
             .filter {
               it.projection.bucket != TaskStatusBucket.OVERDUE &&
                 it.projection.bucket != TaskStatusBucket.DUE_TODAY &&
-                DateFormatting.isToday(it.projection.lastCompletedAt) &&
+                it.isRecentlyDone() &&
                 (scope == ScopeFilter.EVERYONE ||
                   currentUserId == null ||
                   it.projection.lastCompletedBy == currentUserId)
             }
             .sortedByDescending { it.projection.lastCompletedAt }
+        // Work finished today moves down to Recently done; from tomorrow it's worth a heads-up
+        // again.
+        val today = DateFormatting.todayLocalDate()
         val comingUp =
           filtered
-            .filter { it.projection.bucket == TaskStatusBucket.UPCOMING && it !in doneToday }
+            .filter {
+              it.projection.bucket == TaskStatusBucket.UPCOMING &&
+                !(it in recentlyDone &&
+                  DateFormatting.localDateOf(it.projection.lastCompletedAt) == today)
+            }
             .sortedBy { it.projection.nextDueDate ?: "9999" }
             .take(8)
 
@@ -88,7 +96,14 @@ class TodayViewModel(
               TaskSection("overdue", "Overdue", SectionTone.OVERDUE, overdue),
               TaskSection("today", "Due today", SectionTone.TODAY, dueToday),
               TaskSection("upcoming", "Coming up", SectionTone.MUTED, comingUp),
-              TaskSection("done", "Done today", SectionTone.MUTED, doneToday, isDone = true),
+              TaskSection(
+                "done",
+                "Recently done",
+                SectionTone.MUTED,
+                recentlyDone,
+                isDone = true,
+                collapsedCount = 5,
+              ),
             ),
           areaMap = data.areas.associate { it.id to it.name },
           userMap = data.users.associate { it.id to it.displayName },

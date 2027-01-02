@@ -7,6 +7,7 @@ import dev.sargunv.horologia.shared.network.HorologiaApi
 import dev.sargunv.horologia.shared.network.HorologiaJson
 import dev.sargunv.horologia.shared.network.normalizeServerUrl
 import dev.sargunv.horologia.shared.repository.HorologiaRepository
+import dev.sargunv.horologia.shared.repository.ToastTone
 import dev.sargunv.horologia.shared.storage.PlatformInfo
 import dev.sargunv.horologia.shared.viewmodel.ScheduleMode
 import dev.sargunv.horologia.shared.viewmodel.ScopeFilter
@@ -32,7 +33,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -145,7 +145,7 @@ class SharedCoreTest {
   }
 
   @Test
-  fun doneTodayListsWhatIDidAndTakesItBack() = runTest {
+  fun recentlyDoneListsWhatIDidAndTakesItBack() = runTest {
     val dispatcher = StandardTestDispatcher(testScheduler)
     Dispatchers.setMain(dispatcher)
     try {
@@ -156,16 +156,21 @@ class SharedCoreTest {
             projection = it.projection.copy(lastCompletedAt = at.toString(), lastCompletedBy = by),
           )
         }
+      fun noon(daysAgo: Int) =
+        kotlin.time.Instant.parse(
+          DateFormatting.completedAtIsoOn(DateFormatting.addDaysPlainDate(-daysAgo)),
+        )
       // Rotating: I did it, so it's my partner's turn next.
       val mine = doneTask("mine", by = "u1", at = now, assignee = "u2")
       val partners = doneTask("partners", by = "u2", at = now, assignee = "u1")
-      val older = doneTask("older", by = "u1", at = now - 48.hours, assignee = "u1")
+      val yesterday = doneTask("yesterday", by = "u1", at = noon(1), assignee = "u1")
+      val older = doneTask("older", by = "u1", at = noon(2), assignee = "u1")
       fun oneOff(id: String, at: kotlin.time.Instant) =
         doneTask(id, by = "u1", at = at, assignee = "u1").let {
           it.copy(projection = it.projection.copy(bucket = TaskStatusBucket.COMPLETED))
         }
-      val errand = oneOff("errand", at = now - 1.milliseconds)
-      val oldErrand = oneOff("old-errand", at = now - 48.hours)
+      val errand = oneOff("errand", at = noon(1) - 1.hours)
+      val oldErrand = oneOff("old-errand", at = noon(2))
       val events =
         listOf(
           TaskEvent(
@@ -190,7 +195,7 @@ class SharedCoreTest {
       val undoneIds = mutableListOf<String>()
       val api =
         mockApi(
-          tasks = listOf(mine, partners, older, errand, oldErrand),
+          tasks = listOf(mine, partners, yesterday, older, errand, oldErrand),
           dispatcher = dispatcher,
           events = events,
           undone = undone,
@@ -202,16 +207,22 @@ class SharedCoreTest {
       advanceUntilIdle()
       fun ids(key: String) = vm.uiState.value.sections.first { it.key == key }.items.map { it.id }
 
-      assertEquals(listOf("mine", "errand"), ids("done"))
+      assertEquals(listOf("mine", "yesterday", "errand"), ids("done"))
       assertFalse(repo.data.value.tasks.any { it.id == "old-errand" })
-      // Done today by someone else is still coming up for me; my own done task isn't listed twice.
-      assertEquals(listOf("partners", "older"), ids("upcoming"))
+      // What I did today isn't listed twice, but what I did yesterday may be due again soon.
+      assertEquals(listOf("partners", "yesterday", "older"), ids("upcoming"))
 
       vm.perform(mine, TaskAction.MarkNotDone)
       advanceUntilIdle()
       assertEquals(listOf("ev-new"), undoneIds)
-      assertEquals(listOf("errand"), ids("done"))
+      assertEquals(listOf("yesterday", "errand"), ids("done"))
       assertEquals(listOf("mine"), ids("overdue"))
+
+      // Nothing left to undo, such as when someone else got there first: don't claim success.
+      vm.perform(errand, TaskAction.MarkNotDone)
+      advanceUntilIdle()
+      assertEquals(listOf("ev-new"), undoneIds)
+      assertEquals(ToastTone.ERROR, repo.toast.value?.tone)
     } finally {
       Dispatchers.resetMain()
     }

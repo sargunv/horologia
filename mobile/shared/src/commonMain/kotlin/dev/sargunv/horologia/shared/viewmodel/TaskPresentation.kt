@@ -25,7 +25,15 @@ data class TaskSection(
   val items: List<TaskWithProjection>,
   /** Holds finished work, whose rows show a filled circle that marks the task not done. */
   val isDone: Boolean = false,
-)
+  /** How many rows to show before "Show all"; null shows every row. */
+  val collapsedCount: Int? = null,
+) {
+  val canCollapse: Boolean
+    get() = collapsedCount != null && items.size > collapsedCount
+
+  fun visibleItems(expanded: Boolean): List<TaskWithProjection> =
+    if (expanded || collapsedCount == null) items else items.take(collapsedCount)
+}
 
 /** Whether [item]'s row in this section offers to take a completion back rather than add one. */
 fun TaskSection.showsAsDone(item: TaskWithProjection): Boolean =

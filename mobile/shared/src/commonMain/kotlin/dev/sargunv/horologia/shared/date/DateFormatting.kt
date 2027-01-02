@@ -174,10 +174,12 @@ object DateFormatting {
       else -> "on ${formatPlainDate(plainDate)}"
     }
 
-  /** Whether the RFC 3339 instant [iso] falls on today's local date. */
-  fun isToday(iso: String?): Boolean {
-    val instant = iso?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return false
-    return instant.toLocalDateTime(TimeZone.currentSystemDefault()).date == todayLocalDate()
+  /** The local date of the RFC 3339 instant [iso], or null if it doesn't parse. */
+  fun localDateOf(
+    iso: String?,
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
+  ): LocalDate? = iso?.let {
+    runCatching { Instant.parse(it) }.getOrNull()?.toLocalDateTime(timeZone)?.date
   }
 
   fun humanizeEvent(kind: TaskEventKind, actorName: String): String =

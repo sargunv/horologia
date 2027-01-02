@@ -168,8 +168,11 @@ class TaskActionPerformer(
         }
       }
       TaskAction.MarkNotDone -> {
-        repository.undoLastCompletion(item.id)
-        repository.showToast("Marked $title not done")
+        if (repository.undoLastCompletion(item.id) != null) {
+          repository.showToast("Marked $title not done")
+        } else {
+          repository.showToast("No completion of $title to take back", tone = ToastTone.ERROR)
+        }
       }
       TaskAction.Skip -> {
         val res = repository.skipTask(item.id)

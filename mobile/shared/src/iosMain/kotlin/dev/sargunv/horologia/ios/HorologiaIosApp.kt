@@ -636,9 +636,10 @@ private fun <T : Any> TaskListIosView(
     }
 
     for (section in shownSections) key(section.key) {
+      var expanded by remember { mutableStateOf(false) }
       Section(
         content = {
-          for (item in section.items) key(item.id) {
+          for (item in section.visibleItems(expanded)) key(item.id) {
             IosTaskRow(
               item = item,
               section = section,
@@ -648,6 +649,9 @@ private fun <T : Any> TaskListIosView(
               onOpen = { onOpenTask(item.id) },
               onAction = { action -> onTaskAction(item, action) },
             )
+          }
+          if (section.canCollapse) {
+            Button(if (expanded) "Show less" else "Show all") { expanded = !expanded }
           }
         },
         header = {

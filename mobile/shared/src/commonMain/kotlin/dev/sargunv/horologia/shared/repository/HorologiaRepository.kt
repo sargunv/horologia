@@ -1,6 +1,6 @@
 package dev.sargunv.horologia.shared.repository
 
-import dev.sargunv.horologia.shared.date.DateFormatting
+import dev.sargunv.horologia.shared.date.isRecentlyDone
 import dev.sargunv.horologia.shared.model.*
 import dev.sargunv.horologia.shared.network.HorologiaApi
 import dev.sargunv.horologia.shared.network.userMessage
@@ -202,7 +202,9 @@ class HorologiaRepository(
   /** Undoes the latest completion that still counts; null if there is none left to undo. */
   suspend fun undoLastCompletion(taskId: String): TaskWithProjection? {
     val latest =
-      listTaskEvents(taskId)
+      // The most the server returns: snoozes or rule runs since then must not hide the completion.
+      requireApi()
+        .listTaskEvents(taskId, limit = 500)
         .filter { it.kind == TaskEventKind.COMPLETED && it.undoneAt == null }
         .maxByOrNull { Instant.parse(it.occurredAt) }
     if (latest == null) {
@@ -261,12 +263,11 @@ class HorologiaRepository(
 
   suspend fun dismissProposal(id: String): AgentProposal = requireApi().dismissProposal(id)
 
-  /** Current tasks, plus one-offs completed today so a mistaken tap can still be taken back. */
+  /** Current tasks, plus recently done one-offs so a mistaken tap can still be taken back. */
   private suspend fun loadTasks(api: HorologiaApi): List<TaskWithProjection> =
     api.listTasks(includePaused = true, includeArchived = true).filter {
       it.archivedAt == null &&
-        (it.projection.bucket != TaskStatusBucket.COMPLETED ||
-          DateFormatting.isToday(it.projection.lastCompletedAt))
+        (it.projection.bucket != TaskStatusBucket.COMPLETED || it.isRecentlyDone())
     }
 
   private fun applyTaskUpdate(updated: TaskWithProjection) {
